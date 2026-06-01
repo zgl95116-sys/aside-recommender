@@ -1,0 +1,39 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  check:
+    name: typecheck · test · lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+
+      - name: Install
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Test
+        run: npm test
+
+      - name: Lint
+        run: npm run lint
+
+      # Prettier check is intentionally not enforced yet — the codebase predates
+      # Prettier, and a one-shot reformat would create a noisy diff. Run
+      # `npm run format` locally on files you touch; once the tree is clean,
+      # uncomment the step below to enforce it.
+      # - name: Format check
+      #   run: npm run format:check

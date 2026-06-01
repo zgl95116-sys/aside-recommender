@@ -1,0 +1,53 @@
+{
+  "name": "aside-recommender",
+  "version": "0.1.0",
+  "description": "A local-first desktop recommender that turns screen-memory summaries into timely cards.",
+  "license": "MIT",
+  "type": "module",
+  "main": "out/main/index.js",
+  "scripts": {
+    "dev": "electron-vite dev",
+    "demo": "node scripts/demo.mjs",
+    "setup:demo": "node scripts/setup-demo.mjs",
+    "doctor": "node scripts/doctor.mjs",
+    "doctor:demo": "node scripts/doctor.mjs --demo",
+    "run:now": "vite-node scripts/run-now.ts",
+    "run:demo": "node scripts/run-demo-once.mjs",
+    "measure:prompt": "vite-node scripts/measure-prompt.ts",
+    "build": "electron-vite build",
+    "start": "electron-vite preview",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint \"src/**/*.{ts,tsx}\"",
+    "lint:fix": "eslint \"src/**/*.{ts,tsx}\" --fix",
+    "format": "prettier --write \"src/**/*.{ts,tsx,json,md}\"",
+    "format:check": "prettier --check \"src/**/*.{ts,tsx,json,md}\""
+  },
+  "dependencies": {
+    "chokidar": "^3.6.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "^20.11.0",
+    "@types/react": "^18.3.3",
+    "@types/react-dom": "^18.3.0",
+    "@eslint/js": "^9.17.0",
+    "@typescript-eslint/eslint-plugin": "^8.18.0",
+    "@typescript-eslint/parser": "^8.18.0",
+    "@vitejs/plugin-react": "^4.3.1",
+    "electron": "^31.0.0",
+    "electron-vite": "^2.3.0",
+    "eslint": "^9.17.0",
+    "eslint-config-prettier": "^9.1.0",
+    "eslint-plugin-react-hooks": "^5.1.0",
+    "globals": "^15.14.0",
+    "happy-dom": "^14.12.0",
+    "prettier": "^3.4.2",
+    "typescript": "^5.5.0",
+    "vite": "^5.3.0",
+    "vite-node": "^2.1.9",
+    "vitest": "^2.0.0"
+  }
+}

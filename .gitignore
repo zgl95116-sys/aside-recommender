@@ -1,0 +1,16 @@
+node_modules
+out
+dist
+.DS_Store
+*.log
+.env
+.env.*
+!.env.example
+.aside/
+.aside-demo/
+.playwright-mcp/
+generated_assets/
+docs/recommendation-logic-demo.html
+*.jsonl
+aside-*.png
+.env.demo

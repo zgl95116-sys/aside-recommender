@@ -1,0 +1,7 @@
+node_modules
+out
+dist
+generated_assets
+.playwright-mcp
+package-lock.json
+*.log
