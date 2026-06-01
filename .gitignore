@@ -10,7 +10,6 @@ dist
 .aside-demo/
 .playwright-mcp/
 generated_assets/
-docs/recommendation-logic-demo.html
 *.jsonl
 aside-*.png
 .env.demo
