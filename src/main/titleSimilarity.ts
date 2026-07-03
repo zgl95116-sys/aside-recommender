@@ -48,3 +48,20 @@ export function titlesSimilar(a: string, b: string, threshold = DEFAULT_TITLE_SI
 export function isSimilarToAny(title: string, others: string[], threshold = DEFAULT_TITLE_SIM_THRESHOLD): boolean {
   return others.some(o => titlesSimilar(title, o, threshold));
 }
+
+/**
+ * Fraction of `needle`'s character bigrams present in `haystack`, in [0, 1].
+ * Asymmetric on purpose: answers "does this long text mention this short
+ * title?", which Dice over the full texts cannot.
+ */
+export function bigramContainment(needle: string, haystack: string): number {
+  const nn = normalize(needle);
+  const nh = normalize(haystack);
+  if (!nn || !nh) return 0;
+  if (nh.includes(nn)) return 1;
+  const gn = bigrams(nn);
+  const gh = bigrams(nh);
+  let hit = 0;
+  for (const g of gn) if (gh.has(g)) hit++;
+  return hit / gn.size;
+}

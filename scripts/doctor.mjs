@@ -65,7 +65,7 @@ if (useDemo) {
 }
 
 const dataDir = path.resolve(expandHome(env.ASIDE_DATA_DIR || "~/.aside"));
-const summaryDir = path.resolve(expandHome(env.ASIDE_CHRONICLE_DIR || "~/.codex/memories/extensions/chronicle/resources"));
+const summaryDir = path.resolve(expandHome(env.ASIDE_SUMMARY_DIR || env.ASIDE_CHRONICLE_DIR || "~/.codex/memories/extensions/chronicle/resources"));
 const profileFile = path.resolve(expandHome(env.ASIDE_MEMORY_SUMMARY_FILE || "~/.codex/memories/memory_summary.md"));
 const agentBin = env.ASIDE_AGENT_BIN || "codex";
 const failures = [];

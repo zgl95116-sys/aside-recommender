@@ -6,9 +6,11 @@ import type { GoalsStore } from "./goalsStore";
 import type { FeedbackStore } from "./feedbackStore";
 import type { CardStore } from "./cardStore";
 import { loadContext, buildPrompt } from "./contextLoader";
+import { buildMemoryContext, renderMemoryContext } from "./memoryContext";
+import type { PreferenceClaim } from "./preferenceClaims";
 import type { RunAgentOpts, RunAgentResult } from "./recommender";
 import { isSimilarToAny } from "./titleSimilarity";
-import { CURRENT_TASK_URL_COOLDOWN_HOURS } from "./config";
+import { BAD_TIMING_COOLDOWN_MIN, CURRENT_TASK_URL_COOLDOWN_HOURS } from "./config";
 
 export type PipelineOpts = {
   chronicleDir: string;
@@ -22,6 +24,7 @@ export type PipelineOpts = {
   runAgent: (opts: RunAgentOpts) => Promise<RunAgentResult>;
   onCard: (card: Card) => void;
   now?: () => Date;
+  loadClaims?: () => PreferenceClaim[];
   logger?: (line: string) => void;
 };
 
@@ -35,7 +38,8 @@ export type RunOutcome =
 
 const RESOURCE_SOURCE_TYPES = new Set<SourceType>(["paper", "github", "blog", "news"]);
 const DELIVERED_TITLE_DEDUPE_LIMIT = 500;
-const DUPLICATE_RETRY_URL_LIMIT = 120;
+const DUPLICATE_RETRY_URL_LIMIT = 500;
+const DUPLICATE_RETRY_TITLE_LIMIT = 500;
 
 function titleHasBlacklistedToken(title: string, blacklistTitles: string[]): boolean {
   const t = title.trim().toLowerCase();
@@ -116,8 +120,15 @@ function duplicateReason(scene: Scene, card: AgentResponseCard, cards: CardStore
   return null;
 }
 
-function buildDuplicateRetryPrompt(basePrompt: string, rejectedUrl: string, recentUrls: string[], reason: string): string {
-  const blocked = Array.from(new Set([rejectedUrl, ...recentUrls])).map(u => `- ${u}`).join("\n");
+function buildDuplicateRetryPrompt(
+  basePrompt: string,
+  rejectedUrl: string,
+  recentUrls: string[],
+  recentTitles: string[],
+  reason: string,
+): string {
+  const blockedUrls = Array.from(new Set([rejectedUrl, ...recentUrls])).map(u => `- ${u}`).join("\n");
+  const blockedTitles = Array.from(new Set(recentTitles)).map(t => `- ${t}`).join("\n") || "（暂无）";
   return `${basePrompt}
 
 【系统补充：上一轮输出被丢弃】
@@ -126,9 +137,11 @@ function buildDuplicateRetryPrompt(basePrompt: string, rejectedUrl: string, rece
 请重新输出严格 JSON：
 1. 如果这是论文/开源/新闻/竞品/深度文章 scene，必须换一个真实、具体、可访问、此前没有推过的资源。
 2. 禁止使用下面这些已推过的 URL，也不要推荐同一论文、同一 GitHub repo、同一新闻/博客的镜像或换标题版本：
-${blocked}
-3. 不要给同一资源换标题重推；如果主题已经很接近，也换到一个明显不同的资源。
-4. 如果找不到足够相关且未推过的新资源，返回 should_recommend=false。
+${blockedUrls}
+3. 禁止推荐标题或主题接近下面这些已推过卡片的内容：
+${blockedTitles}
+4. 不要给同一资源换标题重推；如果主题已经很接近，也换到一个明显不同的资源。
+5. 如果找不到足够相关且未推过的新资源，返回 should_recommend=false。
 `;
 }
 
@@ -163,6 +176,20 @@ export class Pipeline {
   isInflight() { return this.inflight; }
 
   /**
+   * 时机不对 routing: a bad-timing dislike silences its scene for a while —
+   * the content was fine, the moment was not. Never blacklists the topic.
+   */
+  private badTimingCooledUntil(sceneId: string): number {
+    let until = 0;
+    for (const f of this.opts.feedback.recent(100)) {
+      if (f.action !== "disliked" || f.reasonCode !== "bad-timing" || f.sceneId !== sceneId) continue;
+      const t = new Date(f.at).getTime() + BAD_TIMING_COOLDOWN_MIN * 60_000;
+      if (t > until) until = t;
+    }
+    return until;
+  }
+
+  /**
    * True if the scene's throttle window or daily cap would currently block a
    * runOnce call (without `ignoreThrottle`). Used by the meta-selector to
    * narrow candidates before paying for a meta Codex call.
@@ -174,6 +201,7 @@ export class Pipeline {
     const day = new Date(t).toISOString().slice(0, 10);
     const cap = this.dailyCountBySceneId.get(scene.id);
     if (cap && cap.day === day && cap.n >= scene.dailyCap) return true;
+    if (t < this.badTimingCooledUntil(scene.id)) return true;
     return false;
   }
 
@@ -192,6 +220,10 @@ export class Pipeline {
       const cap = this.dailyCountBySceneId.get(scene.id);
       if (cap && cap.day === day && cap.n >= scene.dailyCap) {
         log(`daily cap hit for scene ${scene.id}`);
+        return { kind: "throttled" };
+      }
+      if (nowMs < this.badTimingCooledUntil(scene.id)) {
+        log(`bad-timing cooldown active for scene ${scene.id}`);
         return { kind: "throttled" };
       }
     }
@@ -214,6 +246,18 @@ export class Pipeline {
         triggerFile,
         lastCardAt: this.opts.cards.history(1)[0]?.createdAt ?? null,
       });
+      // Phase 2 wiring: enhance (not replace) the profile blob with the 3-layer
+      // memory. NOW + LATELY come from live feedback/summaries; PROFILE fills in
+      // once the idle reflection job (Phase 3) starts writing claims.
+      const memNowMs = (this.opts.now?.() ?? new Date()).getTime();
+      const memText = renderMemoryContext(buildMemoryContext({
+        feedback: this.opts.feedback.all(),
+        claims: this.opts.loadClaims?.() ?? [],
+        recentSummaryText: [ctx.triggerSummary.content, ...ctx.recentSummaries.map(s => s.content)].join("\n"),
+        nowMs: memNowMs,
+      }), memNowMs);
+      ctx.preferenceProfile = [ctx.preferenceProfile, "# 三层记忆 (NOW / LATELY / PROFILE)", memText]
+        .filter(Boolean).join("\n\n");
       const prompt = buildPrompt(ctx);
       log(`agent call for scene ${scene.name}, trigger ${path.basename(triggerFile)}`);
       const res = await this.opts.runAgent({
@@ -242,6 +286,7 @@ export class Pipeline {
             prompt,
             rejectedUrl,
             this.opts.cards.recentUrls(DUPLICATE_RETRY_URL_LIMIT),
+            this.opts.cards.recentTitles(DUPLICATE_RETRY_TITLE_LIMIT),
             firstDuplicateReason,
           ),
           logger: log,
@@ -288,6 +333,7 @@ export class Pipeline {
         title: c.title, summary: c.summary, url: c.url,
         whyRelevant: c.why_relevant, tags: c.tags, sourceType: c.source_type,
         triggerSummaryFile: path.basename(triggerFile),
+        agentReasoning: r.reasoning,
       };
       this.lastRunBySceneId.set(scene.id, nowMs);
       const day = now.toISOString().slice(0, 10);

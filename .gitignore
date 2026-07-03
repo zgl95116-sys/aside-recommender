@@ -13,3 +13,5 @@ generated_assets/
 *.jsonl
 aside-*.png
 .env.demo
+.playwright-cli/
+.superpowers/

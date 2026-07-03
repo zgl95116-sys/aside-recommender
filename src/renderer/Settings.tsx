@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import type { Scene, RecommenderStatus } from "../shared/types";
+import type { Scene, RecommenderStatus, RecommenderMetrics } from "../shared/types";
 import { railTheme, ORB_GRADIENT } from "./theme";
 import type { Theme, SceneMode, Density } from "./theme";
 
@@ -16,12 +16,14 @@ export function Settings({
   const [scenes, setScenes] = useState<Scene[]>([]);
   const [goals, setGoals] = useState("");
   const [status, setStatus] = useState<RecommenderStatus | null>(null);
+  const [metrics, setMetrics] = useState<RecommenderMetrics | null>(null);
   const [draft, setDraft] = useState<Scene | null>(null);
 
   useEffect(() => {
     window.aside.listScenes().then(setScenes);
     window.aside.readGoals().then(setGoals);
     window.aside.status().then(setStatus);
+    window.aside.metrics().then(setMetrics).catch(() => {});
     return window.aside.onStatus(setStatus);
   }, []);
 
@@ -85,6 +87,9 @@ export function Settings({
         {status && (
           <StatusRow status={status} theme={theme} />
         )}
+
+        {/* Metrics */}
+        {metrics && <MetricsSection metrics={metrics} theme={theme} />}
 
         {/* Look */}
         <SectionLabel theme={theme}>Look</SectionLabel>
@@ -270,6 +275,65 @@ function StatusRow({ status, theme }: { status: RecommenderStatus; theme: Theme 
           : "—"}
       </span>
     </div>
+  );
+}
+
+function pct(v: number | null): string {
+  return v == null ? "—" : `${Math.round(v * 100)}%`;
+}
+
+function MetricsSection({ metrics, theme }: { metrics: RecommenderMetrics; theme: Theme }) {
+  const T = railTheme(theme);
+  const tw = metrics.thisWeek;
+  const lw = metrics.lastWeek;
+  const row: React.CSSProperties = {
+    display: "flex", justifyContent: "space-between", gap: 8,
+    fontSize: 11.5, padding: "3px 0", color: T.fg2,
+  };
+  const mono: React.CSSProperties = {
+    fontFamily: "'JetBrains Mono', monospace",
+    fontVariantNumeric: "tabular-nums", color: T.fg,
+  };
+  return (
+    <>
+      <SectionLabel theme={theme}>Metrics · last 7d (prior 7d)</SectionLabel>
+      <div style={{
+        background: T.panelBg, border: `1px solid ${T.border}`,
+        borderRadius: 10, padding: "10px 12px", marginBottom: 8,
+      }}>
+        <div style={{ ...row, fontSize: 12.5 }}>
+          <span style={{ color: T.fg, fontWeight: 600 }}>有效打开率</span>
+          <span style={mono}>{pct(tw.effectiveOpenRate)} <span style={{ color: T.fg3 }}>({pct(lw.effectiveOpenRate)})</span></span>
+        </div>
+        <div style={row}><span>打开率</span><span style={mono}>{pct(tw.openRate)} <span style={{ color: T.fg3 }}>({pct(lw.openRate)})</span></span></div>
+        <div style={row}><span>dislike 率</span><span style={mono}>{pct(tw.dislikeRate)} <span style={{ color: T.fg3 }}>({pct(lw.dislikeRate)})</span></span></div>
+        <div style={row}><span>忽略率</span><span style={mono}>{pct(tw.ignoreRate)} <span style={{ color: T.fg3 }}>({pct(lw.ignoreRate)})</span></span></div>
+        <div style={{ ...row, color: T.fg3, fontSize: 10.5 }}>
+          <span>卡片 {tw.cards}（上周 {lw.cards}）</span>
+          {tw.unknownCoverageOpenedCards > 0 && (
+            <span>{tw.unknownCoverageOpenedCards} 次打开无摘要覆盖</span>
+          )}
+        </div>
+      </div>
+      {metrics.scenes.length > 0 && (
+        <div style={{
+          fontFamily: "'JetBrains Mono', monospace",
+          fontSize: 10, color: T.fg2, lineHeight: 1.7, marginBottom: 4,
+        }}>
+          <div style={{ display: "flex", justifyContent: "space-between", color: T.fg3 }}>
+            <span>scene · 14d</span><span>cards·open·eff·👎·skip</span>
+          </div>
+          {metrics.scenes.slice(0, 6).map(s => (
+            <div key={s.sceneId} style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
+              <span style={{
+                overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", maxWidth: 190,
+              }}>{s.sceneName}</span>
+              <span>{s.cards}·{s.openedCards}·{s.effectiveOpenedCards}·{s.dislikedCards}·{s.skippedCards}</span>
+            </div>
+          ))}
+        </div>
+      )}
+    </>
   );
 }
 

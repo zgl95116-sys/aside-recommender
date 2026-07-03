@@ -8,6 +8,7 @@ import { GoalsStore } from "./goalsStore";
 import { FeedbackStore } from "./feedbackStore";
 import { CardStore } from "./cardStore";
 import type { RunAgentResult } from "./recommender";
+import type { PreferenceClaim } from "./preferenceClaims";
 
 function setup() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "aside-pipe-"));
@@ -49,6 +50,42 @@ describe("Pipeline.runOnce", () => {
     expect(r.kind).toBe("card");
     expect(onCard).toHaveBeenCalledTimes(1);
     expect(env.cards.history(1)[0].title).toBe("P");
+  });
+
+  it("injects the 3-layer memory block into the agent prompt", async () => {
+    const env = setup();
+    env.feedback.append({
+      cardId: "c", sceneId: "s", at: new Date("2026-05-14T05:00:00Z").toISOString(), action: "opened",
+      cardSnapshot: { title: "t", tags: ["rust"], sourceType: "paper", url: "u" },
+    });
+    let seenPrompt = "";
+    const runAgent = vi.fn(async (o: { prompt: string }) => { seenPrompt = o.prompt; return okResult(); });
+    const pipe = new Pipeline({
+      chronicleDir: env.chron, memorySummaryFile: path.join(env.root, "memory_summary.md"),
+      goalsFile: path.join(env.root, "goals.md"),
+      scenes: env.scenes, goals: env.goals, feedback: env.feedback, cards: env.cards,
+      runAgent, onCard: vi.fn(), now: () => new Date("2026-05-14T05:41:00Z"),
+    });
+    await pipe.runOnce(env.scenes.list()[0], env.trig, { ignoreThrottle: true });
+    expect(seenPrompt).toContain("三层记忆");
+    expect(seenPrompt).toContain("LATELY");
+  });
+
+  it("includes active PROFILE claims (via loadClaims) in the prompt", async () => {
+    const env = setup();
+    let seenPrompt = "";
+    const runAgent = vi.fn(async (o: { prompt: string }) => { seenPrompt = o.prompt; return okResult(); });
+    const loadClaims = (): PreferenceClaim[] => [
+      { id: "d", statement: "避免泛泛综述", polarity: "dislike", importance: 6, support: [], validFromMs: 0, source: "inferred", topics: ["survey"] },
+    ];
+    const pipe = new Pipeline({
+      chronicleDir: env.chron, memorySummaryFile: path.join(env.root, "memory_summary.md"),
+      goalsFile: path.join(env.root, "goals.md"),
+      scenes: env.scenes, goals: env.goals, feedback: env.feedback, cards: env.cards,
+      runAgent, onCard: vi.fn(), now: () => new Date("2026-05-14T05:41:00Z"), loadClaims,
+    });
+    await pipe.runOnce(env.scenes.list()[0], env.trig, { ignoreThrottle: true });
+    expect(seenPrompt).toContain("避免泛泛综述");
   });
 
   it("drops when URL was recommended within 48h", async () => {
@@ -105,6 +142,85 @@ describe("Pipeline.runOnce", () => {
       expect(runAgent).toHaveBeenCalledTimes(2);
       expect(runAgent.mock.calls[1][0].prompt).toContain("https://example.com/a");
       expect(env.cards.history(1)[0].title).toBe("Fresh paper");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("includes older delivered URLs in the duplicate retry blocklist", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-05-14T05:41:00Z"));
+    const env = setup();
+    try {
+      const olderUrl = "https://older.example.com/beyond-120";
+      env.cards.add({
+        id: "old-beyond-120", sceneId: "s", sceneName: "S",
+        createdAt: new Date("2026-01-01T00:00:00Z").toISOString(),
+        title: "old beyond 120", summary: "", url: olderUrl, whyRelevant: "",
+        tags: [], sourceType: "paper", triggerSummaryFile: "x.md",
+      });
+      for (let i = 0; i < 130; i++) {
+        env.cards.add({
+          id: `filler-${i}`, sceneId: "s", sceneName: "S",
+          createdAt: new Date(2026, 0, 2, 0, i).toISOString(),
+          title: `filler ${i}`, summary: "", url: `https://example.com/filler-${i}`, whyRelevant: "",
+          tags: [], sourceType: "paper", triggerSummaryFile: "x.md",
+        });
+      }
+      const runAgent = vi
+        .fn()
+        .mockResolvedValueOnce(okResult("https://example.com/filler-129", "Duplicate paper"))
+        .mockResolvedValueOnce(okResult("https://example.com/fresh", "Fresh paper"));
+      const pipe = new Pipeline({
+        chronicleDir: env.chron, memorySummaryFile: path.join(env.root, "memory_summary.md"),
+        goalsFile: path.join(env.root, "goals.md"),
+        scenes: env.scenes, goals: env.goals, feedback: env.feedback, cards: env.cards,
+        runAgent, onCard: vi.fn(), now: () => new Date("2026-05-14T05:41:00Z"),
+      });
+      const r = await pipe.runOnce(env.scenes.list()[0], env.trig, { ignoreThrottle: true });
+      expect(r.kind).toBe("card");
+      expect(runAgent).toHaveBeenCalledTimes(2);
+      expect(runAgent.mock.calls[1][0].prompt).toContain(olderUrl);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("includes older delivered titles in the duplicate retry blocklist", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-05-14T05:41:00Z"));
+    const env = setup();
+    try {
+      const olderTitle = "Gemini 3.5 Pro 延到 7 月";
+      env.cards.add({
+        id: "old-title-beyond-20", sceneId: "s", sceneName: "S",
+        createdAt: new Date("2026-01-01T00:00:00Z").toISOString(),
+        title: olderTitle, summary: "", url: "https://older.example.com/title", whyRelevant: "",
+        tags: [], sourceType: "news", triggerSummaryFile: "x.md",
+      });
+      for (let i = 0; i < 30; i++) {
+        env.cards.add({
+          id: `title-filler-${i}`, sceneId: "s", sceneName: "S",
+          createdAt: new Date(2026, 0, 2, 0, i).toISOString(),
+          title: `fresh filler title ${i}`, summary: "", url: `https://example.com/title-filler-${i}`, whyRelevant: "",
+          tags: [], sourceType: "paper", triggerSummaryFile: "x.md",
+        });
+      }
+      const runAgent = vi
+        .fn()
+        .mockResolvedValueOnce(okResult("https://example.com/title-filler-29", "Duplicate paper"))
+        .mockResolvedValueOnce(okResult("https://example.com/fresh-title", "Fresh paper"));
+      const pipe = new Pipeline({
+        chronicleDir: env.chron, memorySummaryFile: path.join(env.root, "memory_summary.md"),
+        goalsFile: path.join(env.root, "goals.md"),
+        scenes: env.scenes, goals: env.goals, feedback: env.feedback, cards: env.cards,
+        runAgent, onCard: vi.fn(), now: () => new Date("2026-05-14T05:41:00Z"),
+      });
+      const r = await pipe.runOnce(env.scenes.list()[0], env.trig, { ignoreThrottle: true });
+      expect(r.kind).toBe("card");
+      expect(runAgent).toHaveBeenCalledTimes(2);
+      expect(runAgent.mock.calls[0][0].prompt).not.toContain(olderTitle);
+      expect(runAgent.mock.calls[1][0].prompt).toContain(olderTitle);
     } finally {
       vi.useRealTimers();
     }
@@ -470,5 +586,45 @@ describe("Pipeline.runOnce", () => {
     now = t2;
     const second = await pipe.runOnce(scene, env.trig);
     expect(second.kind).toBe("throttled");
+  });
+
+  it("persists the agent's full reasoning on the card", async () => {
+    const env = setup();
+    const runAgent = vi.fn(async () => okResult());
+    const pipe = new Pipeline({
+      chronicleDir: env.chron, memorySummaryFile: path.join(env.root, "memory_summary.md"),
+      goalsFile: path.join(env.root, "goals.md"),
+      scenes: env.scenes, goals: env.goals, feedback: env.feedback, cards: env.cards,
+      runAgent, onCard: vi.fn(), now: () => new Date("2026-05-14T05:41:00Z"),
+    });
+    await pipe.runOnce(env.scenes.list()[0], env.trig, { ignoreThrottle: true });
+    expect(env.cards.history(1)[0].agentReasoning).toBe("r");
+  });
+});
+
+describe("Pipeline bad-timing cooldown", () => {
+  it("throttles the scene for 90min after a bad-timing dislike, others unaffected", async () => {
+    const env = setup();
+    const scene = env.scenes.list()[0];
+    env.feedback.append({
+      cardId: "c", sceneId: scene.id, at: "2026-05-14T05:00:00Z",
+      action: "disliked", reasonCode: "bad-timing",
+      cardSnapshot: { title: "t", tags: [], sourceType: "paper", url: "https://e.com/x" },
+    });
+    const mk = (iso: string) => new Pipeline({
+      chronicleDir: env.chron, memorySummaryFile: path.join(env.root, "memory_summary.md"),
+      goalsFile: path.join(env.root, "goals.md"),
+      scenes: env.scenes, goals: env.goals, feedback: env.feedback, cards: env.cards,
+      runAgent: async () => okResult(), onCard: () => {}, now: () => new Date(iso),
+    });
+    const during = mk("2026-05-14T06:00:00Z"); // 60min after the dislike
+    expect(during.isThrottled(scene)).toBe(true);
+    const blocked = await during.runOnce(scene, env.trig);
+    expect(blocked.kind).toBe("throttled");
+    expect(during.isThrottled({ ...scene, id: "scene-other" })).toBe(false);
+    const after = mk("2026-05-14T06:31:00Z");  // 91min after
+    expect(after.isThrottled(scene)).toBe(false);
+    const bypass = await during.runOnce(scene, env.trig, { ignoreThrottle: true });
+    expect(bypass.kind).toBe("card");
   });
 });

@@ -1,18 +1,27 @@
 {
-  "name": "aside-recommender",
+  "name": "openaside",
   "version": "0.1.0",
   "description": "A local-first desktop recommender that turns screen-memory summaries into timely cards.",
+  "author": "loganzhao <zgl95116@126.com>",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/zgl95116-sys/openaside.git"
+  },
   "license": "MIT",
   "type": "module",
   "main": "out/main/index.js",
   "scripts": {
     "dev": "electron-vite dev",
     "demo": "node scripts/demo.mjs",
+    "setup": "node scripts/setup-wizard.mjs",
     "setup:demo": "node scripts/setup-demo.mjs",
     "doctor": "node scripts/doctor.mjs",
     "doctor:demo": "node scripts/doctor.mjs --demo",
     "run:now": "vite-node scripts/run-now.ts",
     "run:demo": "node scripts/run-demo-once.mjs",
+    "summaries:screen": "node scripts/screen-summary-source.mjs",
+    "replay": "vite-node scripts/replay.ts",
+    "backfill:reasons": "vite-node scripts/backfill-reason-codes.ts",
     "measure:prompt": "vite-node scripts/measure-prompt.ts",
     "build": "electron-vite build",
     "start": "electron-vite preview",

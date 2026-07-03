@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import type { Card } from "@shared/types";
+import { readJsonlFile } from "./jsonl";
 
 const TRACKING_PARAMS = /^(utm_|fbclid$|gclid$|msclkid$|igshid$|mc_cid$|mc_eid$|ref$|ref_src$|source$|feature$|share$)/i;
 const HOUR_MS = 3600_000;
@@ -48,23 +49,18 @@ export function canonicalResourceKey(rawUrl: string): string {
   }
 }
 
-export function cardTtlHours(card: Pick<Card, "sceneId" | "sceneName" | "sourceType" | "title" | "tags">): number {
-  const text = `${card.sceneId}\n${card.sceneName}\n${card.title}\n${card.tags?.join(" ") ?? ""}`;
-  if (card.sceneId === "scene-current-task" || /当前任务|current.?task|本地项目|工作流|发布检查/i.test(text)) {
-    return 12;
-  }
-  if (card.sourceType === "news") return 24;
-  if (card.sourceType === "blog" || /产品|竞品|release|changelog|模型发布|动态/i.test(text)) {
-    return 72;
-  }
-  if (card.sourceType === "paper" || card.sourceType === "github") return 14 * 24;
-  return 7 * 24;
-}
+/**
+ * Unified display lifetime: any card older than this drops off the rail,
+ * regardless of type. (Was source-aware, 12h..14d, but that left stale cards
+ * lingering — users want a single "clear after 48h" rule.) Expiry only hides
+ * from the UI; cards.jsonl keeps everything as feedback signal.
+ */
+export const CARD_EXPIRE_HOURS = 48;
 
 export function isActiveCard(card: Card, now = new Date()): boolean {
   const createdAt = Date.parse(card.createdAt);
   if (!Number.isFinite(createdAt)) return true;
-  return now.getTime() - createdAt <= cardTtlHours(card) * HOUR_MS;
+  return now.getTime() - createdAt <= CARD_EXPIRE_HOURS * HOUR_MS;
 }
 
 export class CardStore {
@@ -76,8 +72,7 @@ export class CardStore {
     fs.appendFileSync(this.file, JSON.stringify(c) + "\n");
   }
   all(): Card[] {
-    const raw = fs.readFileSync(this.file, "utf8");
-    return raw.split("\n").filter(Boolean).map(l => JSON.parse(l) as Card);
+    return readJsonlFile<Card>(this.file);
   }
   history(limit: number): Card[] {
     const all = this.all();

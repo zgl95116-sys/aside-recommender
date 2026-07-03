@@ -1,6 +1,6 @@
 # Architecture
 
-Aside has three main loops: summary ingestion, recommendation generation, and feedback learning.
+OpenAside has three main loops: summary ingestion, recommendation generation, and feedback learning.
 
 ```mermaid
 flowchart TD
@@ -29,12 +29,13 @@ flowchart TD
 - `src/main/contextLoader.ts` loads summaries, goals, profile, preference profile, history, and feedback.
 - `src/main/prompts.ts` contains prompt templates.
 - `src/main/recommender.ts` shells out to the configured agent command. Codex CLI is the default adapter.
+- `src/main/chatService.ts`, `chatEngine.ts`, `chatContext.ts`, and `chatStore.ts` power in-panel card chat: first turn injects full context, later turns resume the persisted codex session (`codex exec resume`).
 - `src/main/cardStore.ts`, `feedbackStore.ts`, `goalsStore.ts`, and `sceneStore.ts` manage local state.
 - `src/renderer/*` renders the floating card UI and settings panel.
 
 ## Summary Input Contract
 
-Aside expects Markdown files in `ASIDE_CHRONICLE_DIR`. File names should be time-sortable; Chronicle-style names work well:
+OpenAside expects Markdown files in `ASIDE_SUMMARY_DIR`. File names should be time-sortable; Chronicle-style names work well:
 
 ```text
 2026-06-01T12-00-00-demo-10min-memory-summary.md

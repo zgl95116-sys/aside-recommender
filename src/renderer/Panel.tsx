@@ -1,7 +1,14 @@
-import React, { useState } from "react";
-import type { Card } from "../shared/types";
+import React, { useEffect, useRef, useState } from "react";
+import type { Card, DislikeReasonCode } from "../shared/types";
 import { railTheme, sceneColor, relTime, ORB_GRADIENT } from "./theme";
 import type { Theme, SceneMode } from "./theme";
+import { askChat, cancelChat, loadChat, useChat } from "./chatState";
+
+// One-tap dislike reasons (roadmap 1.4). Labels stay local to the renderer —
+// @shared/types is type-only territory.
+const DISLIKE_REASONS: readonly (readonly [DislikeReasonCode, string])[] = [
+  ["duplicate", "重复了"], ["irrelevant", "不相关"], ["bad-timing", "时机不对"], ["too-generic", "太空泛"],
+];
 
 export function Panel({
   cards, focusIndex, theme, sceneMode, width = 380,
@@ -17,7 +24,7 @@ export function Panel({
   onSelectIndex: (i: number) => void;
   onOpen: (c: Card) => void;
   onSkip: (c: Card) => void;
-  onDislike: (c: Card, reason?: string) => void;
+  onDislike: (c: Card, reason?: string, reasonCode?: DislikeReasonCode) => void;
   onCollapse: () => void;
   onOpenSettings: () => void;
 }) {
@@ -52,15 +59,14 @@ export function Panel({
         onOpenSettings={onOpenSettings}
       />
 
-      <div style={{ flex: 1, overflow: "auto", scrollbarWidth: "thin" }}>
+      <div style={{ flex: 1, overflow: "auto", scrollbarWidth: "auto" }}>
         {focused && (
           <FocusedCard
-            key={focused.id}
             card={focused}
             theme={theme} sceneMode={sceneMode}
             onOpen={() => onOpen(focused)}
             onSkip={() => onSkip(focused)}
-            onDislike={(reason) => onDislike(focused, reason)}
+            onDislike={(reason, reasonCode) => onDislike(focused, reason, reasonCode)}
           />
         )}
 
@@ -146,7 +152,7 @@ function PanelHeader({
         background: ORB_GRADIENT,
         boxShadow: "inset 0 0 0 1px " + T.borderHi,
       }} />
-      <span style={{ fontWeight: 600, fontSize: 13, color: T.fg }}>Aside</span>
+      <span style={{ fontWeight: 600, fontSize: 13, color: T.fg }}>OpenAside</span>
       <span style={{
         fontSize: 11, color: T.fg3,
         fontFamily: "'JetBrains Mono', monospace",
@@ -185,11 +191,12 @@ function FocusedCard({
   sceneMode: SceneMode;
   onOpen: () => void;
   onSkip: () => void;
-  onDislike: (reason?: string) => void;
+  onDislike: (reason?: string, reasonCode?: DislikeReasonCode) => void;
 }) {
   const T = railTheme(theme);
   const accent = sceneColor(card.sceneId, sceneMode);
-  const [reason, setReason] = useState<string | null>(null);
+  const [dislikeStage, setDislikeStage] = useState<"idle" | "choosing" | "text">("idle");
+  const [reason, setReason] = useState("");
 
   return (
     <div style={{
@@ -199,7 +206,9 @@ function FocusedCard({
       margin: "12px 12px 8px",
       borderRadius: 12,
       transformOrigin: "center bottom",
-      animation: "asideFocusCardIn var(--aside-motion-standard) var(--aside-ease-emphasized) both",
+      transition:
+        "border-left-color var(--aside-motion-fast) var(--aside-ease-standard), " +
+        "background var(--aside-motion-fast) var(--aside-ease-standard)",
     }}>
       <div style={{
         display: "flex", alignItems: "center", gap: 8,
@@ -257,7 +266,7 @@ function FocusedCard({
         {card.tags.map(t => <span key={t} style={{ color: T.fg3 }}>#{t}</span>)}
       </div>
 
-      {reason === null ? (
+      {dislikeStage === "idle" && (
         <div style={{ display: "flex", gap: 6 }}>
           <button className="aside-pressable" onClick={onOpen} style={{
             flex: 1, background: accent, color: "#fff",
@@ -270,11 +279,30 @@ function FocusedCard({
           <button className="aside-pressable" onClick={onSkip} title="Skip  (d)" style={ghostBtn(theme)}>
             Skip
           </button>
-          <button className="aside-pressable" onClick={() => setReason("")} title="Dislike" style={ghostBtn(theme)}>
+          <button className="aside-pressable" onClick={() => setDislikeStage("choosing")} title="Dislike" style={ghostBtn(theme)}>
             👎
           </button>
         </div>
-      ) : (
+      )}
+      {dislikeStage === "choosing" && (
+        <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+          {DISLIKE_REASONS.map(([code, label]) => (
+            <button
+              key={code}
+              className="aside-pressable"
+              style={ghostBtn(theme)}
+              onClick={() => { onDislike(undefined, code); setDislikeStage("idle"); }}
+            >{label}</button>
+          ))}
+          <button className="aside-pressable" style={ghostBtn(theme)} onClick={() => setDislikeStage("text")}>
+            其他…
+          </button>
+          <button className="aside-pressable" style={ghostBtn(theme)} onClick={() => setDislikeStage("idle")}>
+            取消
+          </button>
+        </div>
+      )}
+      {dislikeStage === "text" && (
         <div style={{ display: "flex", gap: 6 }}>
           <input
             value={reason}
@@ -290,13 +318,13 @@ function FocusedCard({
               fontSize: 12.5, color: T.fg, outline: "none",
             }}
             onKeyDown={(e) => {
-              if (e.key === "Enter") { onDislike(reason || undefined); setReason(null); }
-              if (e.key === "Escape") { setReason(null); }
+              if (e.key === "Enter") { onDislike(reason || undefined); setDislikeStage("idle"); setReason(""); }
+              if (e.key === "Escape") { setDislikeStage("choosing"); }
             }}
           />
           <button
             className="aside-pressable"
-            onClick={() => { onDislike(reason || undefined); setReason(null); }}
+            onClick={() => { onDislike(reason || undefined); setDislikeStage("idle"); setReason(""); }}
             style={{
               background: accent, color: "#fff",
               border: "none", borderRadius: 8, padding: "9px 14px",
@@ -308,6 +336,7 @@ function FocusedCard({
           </button>
         </div>
       )}
+      <ChatSection key={card.id} card={card} theme={theme} accent={accent} />
     </div>
   );
 }
@@ -400,4 +429,133 @@ function ghostBtn(theme: Theme): React.CSSProperties {
 
 function hostOf(url: string): string {
   try { return new URL(url).host; } catch { return url; }
+}
+
+function ChatSection({ card, theme, accent }: { card: Card; theme: Theme; accent: string }) {
+  const T = railTheme(theme);
+  const chat = useChat(card.id);
+  const [draft, setDraft] = useState("");
+  const [, tick] = useState(0);
+  const listRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => { loadChat(card.id); }, [card.id]);
+
+  // elapsed-seconds ticker while a question is in flight
+  useEffect(() => {
+    if (!chat.pending) return;
+    const t = window.setInterval(() => tick(n => n + 1), 1000);
+    return () => window.clearInterval(t);
+  }, [chat.pending]);
+
+  // pin the list to the newest message
+  const hasPending = Boolean(chat.pending);
+  useEffect(() => {
+    listRef.current?.scrollTo({ top: listRef.current.scrollHeight });
+  }, [chat.turns.length, hasPending]);
+
+  const send = () => {
+    const q = draft.trim();
+    if (!q || chat.pending) return;
+    askChat(card.id, q);
+    setDraft("");
+  };
+  const elapsedSec = chat.pending ? Math.round((Date.now() - chat.pending.startedAt) / 1000) : 0;
+
+  return (
+    <div style={{ marginTop: 12, borderTop: `1px solid ${T.border}`, paddingTop: 10 }}>
+      {(chat.turns.length > 0 || chat.pending || chat.error) && (
+        <div ref={listRef} style={{
+          maxHeight: 240, overflowY: "auto",
+          display: "flex", flexDirection: "column", gap: 8, marginBottom: 8,
+        }}>
+          {chat.turns.map((t, i) => t.role === "user" ? (
+            <div key={i} style={{
+              alignSelf: "flex-end", maxWidth: "88%",
+              background: T.whyBg, border: `1px solid ${T.border}`,
+              borderRadius: 10, padding: "6px 10px",
+              fontSize: 12, lineHeight: 1.5, color: T.fg,
+              whiteSpace: "pre-wrap", overflowWrap: "anywhere",
+            }}>{t.text}</div>
+          ) : (
+            <div key={i} style={{
+              alignSelf: "stretch",
+              fontSize: 12.5, lineHeight: 1.55, color: T.fg2,
+              whiteSpace: "pre-wrap", overflowWrap: "anywhere",
+            }}><Linkified text={t.text} color={accent} /></div>
+          ))}
+          {chat.pending && (
+            <div style={{
+              display: "flex", alignItems: "center", gap: 8,
+              fontSize: 11.5, color: T.fg3,
+              fontFamily: "'JetBrains Mono', monospace",
+            }}>
+              <span>正在问 codex… {elapsedSec}s</span>
+              <button className="aside-pressable" onClick={() => cancelChat(card.id)} style={{
+                background: "transparent", border: `1px solid ${T.border}`, borderRadius: 6,
+                color: T.fg3, fontSize: 10.5, padding: "2px 8px", cursor: "pointer",
+              }}>取消</button>
+            </div>
+          )}
+          {chat.error && !chat.pending && (
+            <div style={{ fontSize: 11.5, color: "#e5484d", display: "flex", gap: 8, alignItems: "center" }}>
+              <span>{chat.error}</span>
+            </div>
+          )}
+        </div>
+      )}
+      <div style={{ display: "flex", gap: 6 }}>
+        <textarea
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          placeholder={chat.turns.length ? "继续追问…" : "就这张卡追问点什么…"}
+          rows={1}
+          style={{
+            flex: 1, resize: "none",
+            background: T.whyBg, border: `1px solid ${T.border}`,
+            borderRadius: 8, padding: "8px 10px",
+            fontFamily: "Geist, system-ui, sans-serif",
+            fontSize: 12.5, color: T.fg, outline: "none", lineHeight: 1.4,
+          }}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); }
+          }}
+        />
+        <button
+          className="aside-pressable"
+          onClick={send}
+          disabled={Boolean(chat.pending) || !draft.trim()}
+          style={{
+            background: chat.pending || !draft.trim() ? T.whyBg : accent,
+            color: chat.pending || !draft.trim() ? T.fg3 : "#fff",
+            border: "none", borderRadius: 8, padding: "8px 12px",
+            fontFamily: "Geist, system-ui, sans-serif",
+            fontSize: 12.5, fontWeight: 600,
+            cursor: chat.pending || !draft.trim() ? "default" : "pointer",
+          }}
+        >问</button>
+      </div>
+    </div>
+  );
+}
+
+// Plain-text rendering with clickable URLs. Links must go through link:open
+// (shell.openExternal) — a real <a href> would navigate the overlay window.
+const URL_SPLIT_RE = /(https?:\/\/[^\s)>\]]+)/g;
+
+function Linkified({ text, color }: { text: string; color: string }) {
+  const parts = text.split(URL_SPLIT_RE);
+  return (
+    <>
+      {parts.map((p, i) => i % 2 === 1 ? (
+        <a
+          key={i}
+          href="#"
+          style={{ color, textDecoration: "underline", overflowWrap: "anywhere" }}
+          onClick={(e) => { e.preventDefault(); window.aside.openUrl(p).catch(() => {}); }}
+        >{p}</a>
+      ) : (
+        <React.Fragment key={i}>{p}</React.Fragment>
+      ))}
+    </>
+  );
 }

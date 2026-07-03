@@ -56,6 +56,12 @@ function sampleCards(now = new Date()) {
   }));
 }
 
+export function demoAgentBin(root = repoRoot()) {
+  // Demo runs against the bundled mock agent by default so a fresh clone
+  // needs no AI CLI or account. Set ASIDE_AGENT_BIN to use a real agent.
+  return process.env.ASIDE_AGENT_BIN || path.join(root, "scripts", "mock-agent.mjs");
+}
+
 export function ensureDemoFixture(root = repoRoot()) {
   const paths = demoPaths(root);
   fs.mkdirSync(paths.dataDir, { recursive: true });
@@ -64,7 +70,7 @@ export function ensureDemoFixture(root = repoRoot()) {
   writeIfMissing(paths.memorySummaryFile, [
     "# Demo User Profile",
     "",
-    "The user is trying Aside Recommender for the first time.",
+    "The user is trying OpenAside for the first time.",
     "They care about concrete, timely recommendations and want to avoid repeated generic advice.",
     "",
   ].join("\n"));
@@ -72,7 +78,7 @@ export function ensureDemoFixture(root = repoRoot()) {
   writeIfMissing(path.join(paths.dataDir, "goals.md"), [
     "# Demo Goals",
     "",
-    "- Verify that Aside can show useful cards.",
+    "- Verify that OpenAside can show useful cards.",
     "- Keep recommendations concrete and tied to the current task.",
     "- Avoid committing local data, logs, screenshots, or generated diagnostics.",
     "",
@@ -101,21 +107,25 @@ export function ensureDemoFixture(root = repoRoot()) {
     "",
   ].join("\n"));
 
+  const agentBin = demoAgentBin(root);
+  // Default to the real product form (frameless floating rail). Set
+  // ASIDE_DEBUG_WINDOW=1 for a framed window with DevTools.
+  const debugWindow = process.env.ASIDE_DEBUG_WINDOW || "0";
   const envText = [
     `ASIDE_DATA_DIR=${paths.dataDir}`,
-    `ASIDE_CHRONICLE_DIR=${paths.summaryDir}`,
+    `ASIDE_SUMMARY_DIR=${paths.summaryDir}`,
     `ASIDE_MEMORY_SUMMARY_FILE=${paths.memorySummaryFile}`,
-    "ASIDE_AGENT_BIN=codex",
-    "ASIDE_DEBUG_WINDOW=1",
+    `ASIDE_AGENT_BIN=${agentBin}`,
+    `ASIDE_DEBUG_WINDOW=${debugWindow}`,
     "",
   ].join("\n");
   fs.writeFileSync(paths.envFile, envText);
 
   return { ...paths, summaryFile, env: {
     ASIDE_DATA_DIR: paths.dataDir,
-    ASIDE_CHRONICLE_DIR: paths.summaryDir,
+    ASIDE_SUMMARY_DIR: paths.summaryDir,
     ASIDE_MEMORY_SUMMARY_FILE: paths.memorySummaryFile,
-    ASIDE_AGENT_BIN: process.env.ASIDE_AGENT_BIN || "codex",
-    ASIDE_DEBUG_WINDOW: "1",
+    ASIDE_AGENT_BIN: agentBin,
+    ASIDE_DEBUG_WINDOW: debugWindow,
   } };
 }

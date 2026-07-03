@@ -1,0 +1,75 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="860" height="440" viewBox="0 0 860 440" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 9 5 L 0 9 z" fill="#8b8fa3"/>
+    </marker>
+  </defs>
+
+  <rect x="0" y="0" width="860" height="440" rx="14" fill="#16161d"/>
+
+  <!-- ── Summary sources ─────────────────────────────────────────── -->
+  <rect x="28" y="36" width="196" height="118" rx="10" fill="#1e1e28" stroke="#33334a"/>
+  <text x="126" y="60" text-anchor="middle" fill="#c9cbe0" font-size="14" font-weight="600">Screen-memory summaries</text>
+  <text x="126" y="82" text-anchor="middle" fill="#8b8fa3" font-size="12">Chronicle (Codex ext.)</text>
+  <text x="126" y="102" text-anchor="middle" fill="#8b8fa3" font-size="12">built-in screen source</text>
+  <text x="126" y="122" text-anchor="middle" fill="#8b8fa3" font-size="12">any tool writing .md files</text>
+  <text x="126" y="143" text-anchor="middle" fill="#5d5f73" font-size="11">timestamped Markdown, every ~10 min</text>
+
+  <!-- watcher -->
+  <line x1="224" y1="95" x2="288" y2="95" stroke="#8b8fa3" stroke-width="1.5" marker-end="url(#arr)"/>
+  <text x="256" y="86" text-anchor="middle" fill="#5d5f73" font-size="11">watch</text>
+
+  <!-- ── Decide when ─────────────────────────────────────────────── -->
+  <rect x="290" y="58" width="150" height="74" rx="10" fill="#1e1e28" stroke="#33334a"/>
+  <text x="365" y="86" text-anchor="middle" fill="#c9cbe0" font-size="14" font-weight="600">Meta-selector</text>
+  <text x="365" y="108" text-anchor="middle" fill="#8b8fa3" font-size="12">worth interrupting now?</text>
+
+  <line x1="440" y1="95" x2="504" y2="95" stroke="#8b8fa3" stroke-width="1.5" marker-end="url(#arr)"/>
+
+  <!-- ── Generate what ───────────────────────────────────────────── -->
+  <rect x="506" y="58" width="150" height="74" rx="10" fill="#1e1e28" stroke="#33334a"/>
+  <text x="581" y="86" text-anchor="middle" fill="#c9cbe0" font-size="14" font-weight="600">Card generation</text>
+  <text x="581" y="108" text-anchor="middle" fill="#8b8fa3" font-size="12">one useful link or checklist</text>
+
+  <line x1="656" y1="95" x2="720" y2="95" stroke="#8b8fa3" stroke-width="1.5" marker-end="url(#arr)"/>
+
+  <!-- ── Rail UI ─────────────────────────────────────────────────── -->
+  <rect x="722" y="40" width="110" height="110" rx="10" fill="#232336" stroke="#4a4a6a"/>
+  <text x="777" y="66" text-anchor="middle" fill="#c9cbe0" font-size="14" font-weight="600">Floating rail</text>
+  <rect x="742" y="78" width="70" height="16" rx="4" fill="#33334a"/>
+  <rect x="742" y="100" width="70" height="16" rx="4" fill="#33334a"/>
+  <text x="777" y="138" text-anchor="middle" fill="#8b8fa3" font-size="11">hover · open · chat</text>
+
+  <!-- ── Feedback loop ───────────────────────────────────────────── -->
+  <path d="M 777 150 L 777 208 L 480 208" fill="none" stroke="#8b8fa3" stroke-width="1.5" marker-end="url(#arr)"/>
+  <text x="640" y="200" text-anchor="middle" fill="#5d5f73" font-size="11">open · dwell · skip · dislike(+reason) · follow-up chat</text>
+
+  <rect x="290" y="184" width="188" height="48" rx="10" fill="#1e1e28" stroke="#33334a"/>
+  <text x="384" y="213" text-anchor="middle" fill="#c9cbe0" font-size="13" font-weight="600">Feedback signals</text>
+
+  <line x1="290" y1="208" x2="226" y2="208" stroke="#8b8fa3" stroke-width="1.5" marker-end="url(#arr)"/>
+  <text x="258" y="200" text-anchor="middle" fill="#5d5f73" font-size="11">distill</text>
+
+  <!-- ── Memory ──────────────────────────────────────────────────── -->
+  <rect x="28" y="176" width="196" height="112" rx="10" fill="#1e1e28" stroke="#33334a"/>
+  <text x="126" y="202" text-anchor="middle" fill="#c9cbe0" font-size="14" font-weight="600">3-layer memory</text>
+  <text x="126" y="226" text-anchor="middle" fill="#8b8fa3" font-size="12">NOW — current task</text>
+  <text x="126" y="246" text-anchor="middle" fill="#8b8fa3" font-size="12">LATELY — decaying interests</text>
+  <text x="126" y="266" text-anchor="middle" fill="#8b8fa3" font-size="12">PROFILE — durable claims</text>
+
+  <path d="M 224 240 Q 365 260 365 132" fill="none" stroke="#8b8fa3" stroke-width="1.5" stroke-dasharray="4 4" marker-end="url(#arr)"/>
+  <text x="316" y="262" text-anchor="middle" fill="#5d5f73" font-size="11">shapes every prompt</text>
+
+  <!-- ── Backend strip ───────────────────────────────────────────── -->
+  <rect x="28" y="330" width="804" height="74" rx="10" fill="#1a1a24" stroke="#33334a"/>
+  <text x="52" y="360" fill="#c9cbe0" font-size="13" font-weight="600">AI backend (pick one)</text>
+  <rect x="52" y="372" width="150" height="22" rx="6" fill="#232336"/>
+  <text x="127" y="387" text-anchor="middle" fill="#a8abc4" font-size="12">Codex CLI (web search)</text>
+  <rect x="214" y="372" width="196" height="22" rx="6" fill="#232336"/>
+  <text x="312" y="387" text-anchor="middle" fill="#a8abc4" font-size="12">any codex-protocol agent CLI</text>
+  <rect x="422" y="372" width="230" height="22" rx="6" fill="#232336"/>
+  <text x="537" y="387" text-anchor="middle" fill="#a8abc4" font-size="12">direct API — Anthropic / OpenAI-compatible</text>
+  <rect x="664" y="372" width="90" height="22" rx="6" fill="#232336"/>
+  <text x="709" y="387" text-anchor="middle" fill="#a8abc4" font-size="12">mock (demo)</text>
+  <text x="808" y="360" text-anchor="end" fill="#5d5f73" font-size="11">powers selection, generation, distillation, chat — everything else stays local</text>
+</svg>

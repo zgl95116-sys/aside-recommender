@@ -4,6 +4,7 @@ import * as paths from "./paths";
 describe("paths", () => {
   afterEach(() => {
     delete process.env.ASIDE_DATA_DIR;
+    delete process.env.ASIDE_SUMMARY_DIR;
     delete process.env.ASIDE_CHRONICLE_DIR;
     delete process.env.ASIDE_MEMORY_SUMMARY_FILE;
   });
@@ -26,6 +27,17 @@ describe("paths", () => {
     expect(paths.summaryLocksDir()).toMatch(/\.aside\/summary-locks$/);
     expect(paths.summaryCursorPath()).toMatch(/\.aside\/summary-cursor\.json$/);
   });
+  it("prefers ASIDE_SUMMARY_DIR over the legacy ASIDE_CHRONICLE_DIR name", () => {
+    process.env.ASIDE_SUMMARY_DIR = "~/generic-summaries";
+    process.env.ASIDE_CHRONICLE_DIR = "~/chronicle-summaries";
+    expect(paths.chronicleResourcesDir()).toMatch(/generic-summaries$/);
+  });
+
+  it("still honors the legacy ASIDE_CHRONICLE_DIR name alone", () => {
+    process.env.ASIDE_CHRONICLE_DIR = "~/chronicle-summaries";
+    expect(paths.chronicleResourcesDir()).toMatch(/chronicle-summaries$/);
+  });
+
   it("allows public builds to override data and input locations", () => {
     process.env.ASIDE_DATA_DIR = "~/custom-aside";
     process.env.ASIDE_CHRONICLE_DIR = "~/summaries";

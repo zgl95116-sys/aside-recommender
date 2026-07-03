@@ -4,9 +4,10 @@ import { railTheme, sceneColor, relTime } from "./theme";
 import type { Theme, SceneMode } from "./theme";
 
 export function Preview({
-  card, theme, sceneMode, showWhy, width = 320,
+  card, visible, theme, sceneMode, showWhy, width = 320,
 }: {
-  card: Card;
+  card: Card | null;
+  visible: boolean;
   theme: Theme;
   sceneMode: SceneMode;
   showWhy: boolean;
@@ -21,7 +22,7 @@ export function Preview({
   width?: number;
 }) {
   const T = railTheme(theme);
-  const accent = sceneColor(card.sceneId, sceneMode);
+  const accent = card ? sceneColor(card.sceneId, sceneMode) : T.borderHi;
 
   return (
     <div
@@ -46,24 +47,25 @@ export function Preview({
         color: T.fg,
         boxShadow: T.shadow,
         pointerEvents: "none",
-        // Smooth accent border + shadow color crossfade when hover moves
-        // between scenes (was an instant flick before).
+        opacity: visible ? 1 : 0,
+        transform: visible ? "translateX(0)" : "translateX(8px)",
+        // Smooth card appearance without re-running mount keyframes on every
+        // tile hover. This removes the translucent afterimage during sweeps.
         transition:
+          "opacity var(--aside-motion-fast) var(--aside-ease-standard), " +
+          "transform var(--aside-motion-quick) var(--aside-ease-standard), " +
           "border-left-color var(--aside-motion-fast) var(--aside-ease-standard), " +
-          "box-shadow var(--aside-motion-fast) var(--aside-ease-standard), " +
-          "transform var(--aside-motion-quick) var(--aside-ease-standard)",
+          "box-shadow var(--aside-motion-fast) var(--aside-ease-standard)",
         transformOrigin: "right bottom",
-        animation: "asidePreviewIn var(--aside-motion-standard) var(--aside-ease-emphasized) both",
         willChange: "transform, opacity",
         zIndex: 5,
       }}
     >
-      <div key={card.id} style={{
+      {card && <div style={{
         display: "flex",
         flexDirection: "column",
         flex: 1,
         minHeight: 0,
-        animation: "asideContentSwap 150ms var(--aside-ease-standard) both",
       }}>
       <div style={{
         display: "flex", alignItems: "center", gap: 8,
@@ -137,7 +139,7 @@ export function Preview({
         <span>{hostOf(card.url)}</span>
         <span>click to open ↗</span>
       </div>
-      </div>
+      </div>}
     </div>
   );
 }

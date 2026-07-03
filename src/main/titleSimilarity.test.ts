@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { titlesSimilar, isSimilarToAny } from "./titleSimilarity";
+import { titlesSimilar, isSimilarToAny, bigramContainment } from "./titleSimilarity";
 
 describe("titlesSimilar", () => {
   it("treats identical titles as similar", () => {
@@ -37,5 +37,25 @@ describe("isSimilarToAny", () => {
 
   it("returns false against an empty list", () => {
     expect(isSimilarToAny("anything", [])).toBe(false);
+  });
+});
+
+describe("bigramContainment", () => {
+  it("is 1 when the haystack quotes the title verbatim", () => {
+    expect(bigramContainment("OpenAI 发布新模型", "用户正在浏览 OpenAI 发布新模型 的页面")).toBe(1);
+  });
+
+  it("is high when most of the title appears, despite paraphrase", () => {
+    const v = bigramContainment("Anthropic Fable 5 发布详解", "屏幕上是一篇关于 Anthropic Fable 5 发布的长文，用户滚动阅读");
+    expect(v).toBeGreaterThanOrEqual(0.6);
+  });
+
+  it("is low for unrelated text", () => {
+    expect(bigramContainment("OpenAI 发布新模型", "用户在写周报和排期")).toBeLessThan(0.3);
+  });
+
+  it("handles empty inputs", () => {
+    expect(bigramContainment("", "anything")).toBe(0);
+    expect(bigramContainment("title", "")).toBe(0);
   });
 });

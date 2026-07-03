@@ -3,11 +3,17 @@ import { ensureDemoFixture } from "./demo-fixture.mjs";
 
 const fixture = ensureDemoFixture();
 
-console.log("Starting Aside with seeded demo data.");
+console.log("Starting OpenAside with seeded demo data.");
 console.log(`Data dir:    ${fixture.dataDir}`);
 console.log(`Summary dir: ${fixture.summaryDir}`);
 console.log("");
-console.log("Open http://localhost:5173/?mock=1 for browser mock mode, or use the Electron window.");
+if (fixture.env.ASIDE_DEBUG_WINDOW === "1") {
+  console.log("Debug window mode: a framed window with DevTools will open.");
+} else {
+  console.log("Look for the floating rail near the BOTTOM-RIGHT corner of your screen.");
+  console.log("(Framed debug window instead: ASIDE_DEBUG_WINDOW=1 npm run demo)");
+}
+console.log("Browser-only mock mode: open http://localhost:5173/?mock=1");
 console.log("Press Ctrl+C to stop.");
 console.log("");
 

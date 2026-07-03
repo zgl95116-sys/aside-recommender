@@ -16,6 +16,24 @@ describe("SummaryCursorStore", () => {
     expect(store.hasHandled("/other/2026-05-18T20-24-00-a-10min-memory-summary.md")).toBe(true);
   });
 
+  it("treats older timestamped summaries as handled once a newer cursor exists", () => {
+    const store = makeStore();
+    store.mark("/tmp/2026-05-18T20-34-00-b-10min-memory-summary.md", new Date("2026-05-18T20:40:00Z"));
+
+    expect(store.hasHandled("/tmp/2026-05-18T20-24-00-a-10min-memory-summary.md")).toBe(true);
+  });
+
+  it("does not move the cursor backward for delayed older summaries", () => {
+    const store = makeStore();
+    store.mark("/tmp/2026-05-18T20-34-00-b-10min-memory-summary.md", new Date("2026-05-18T20:40:00Z"));
+    store.mark("/tmp/2026-05-18T20-24-00-a-10min-memory-summary.md", new Date("2026-05-18T20:41:00Z"));
+
+    expect(store.read()).toEqual({
+      lastProcessedSummaryFile: "2026-05-18T20-34-00-b-10min-memory-summary.md",
+      updatedAt: "2026-05-18T20:40:00.000Z",
+    });
+  });
+
   it("treats recent cards from the same trigger summary as already handled", () => {
     const store = makeStore();
     expect(store.hasHandled("/tmp/trigger.md", [{ triggerSummaryFile: "trigger.md" }])).toBe(true);

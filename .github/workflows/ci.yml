@@ -7,9 +7,15 @@ on:
 
 jobs:
   check:
-    name: typecheck · test · lint
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
+    name: typecheck · test · lint (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # macOS is the product platform (osascript/screencapture paths degrade
+        # gracefully elsewhere); ubuntu keeps the fast signal.
+        os: [ubuntu-latest, macos-latest]
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
 
@@ -30,6 +36,9 @@ jobs:
 
       - name: Lint
         run: npm run lint
+
+      - name: Build
+        run: npm run build
 
       # Prettier check is intentionally not enforced yet — the codebase predates
       # Prettier, and a one-shot reformat would create a noisy diff. Run

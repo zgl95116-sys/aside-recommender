@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { atomicWriteFileSync } from "./atomicWrite";
 import path from "node:path";
 
 export class GoalsStore {
@@ -10,6 +11,6 @@ export class GoalsStore {
     return fs.readFileSync(this.file, "utf8");
   }
   write(content: string) {
-    fs.writeFileSync(this.file, content);
+    atomicWriteFileSync(this.file, content);
   }
 }

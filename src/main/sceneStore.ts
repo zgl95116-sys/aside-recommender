@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { atomicWriteFileSync } from "./atomicWrite";
 import path from "node:path";
 import type { Scene } from "@shared/types";
 import { randomUUID } from "node:crypto";
@@ -48,7 +49,7 @@ export class SceneStore {
     } catch { /* no tombstone file yet */ }
   }
   private persistTombstones() {
-    try { fs.writeFileSync(this.tombstoneFile, JSON.stringify([...this.deletedDefaults])); } catch {}
+    try { atomicWriteFileSync(this.tombstoneFile, JSON.stringify([...this.deletedDefaults])); } catch {}
   }
   private reloadFromDisk() {
     try {
@@ -97,7 +98,7 @@ export class SceneStore {
     return true;
   }
   private persist() {
-    fs.writeFileSync(this.file, JSON.stringify(this.scenes, null, 2));
+    atomicWriteFileSync(this.file, JSON.stringify(this.scenes, null, 2));
     try { this.lastMtimeMs = fs.statSync(this.file).mtimeMs; } catch {}
   }
 }

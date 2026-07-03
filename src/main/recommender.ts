@@ -5,9 +5,10 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 import type { AgentResponse, SourceType } from "@shared/types";
 import { CODEX_DEFAULT_TIMEOUT_MS, CODEX_RETRY_WAIT_MS } from "./config";
+import { terminateChild } from "./terminateChild";
 
 const VALID_SOURCE_TYPES: SourceType[] = ["paper", "github", "blog", "news", "other"];
-const DISABLED_CODEX_FEATURES = [
+export const DISABLED_CODEX_FEATURES = [
   "memories",
   "plugins",
   "apps",
@@ -128,7 +129,7 @@ export type RunAgentResult =
   | { kind: "exit-error"; code: number; rawStdout: string; rawStderr: string; telemetry: AgentTelemetry }
   | { kind: "auth-error"; httpStatus: number; message: string; telemetry: AgentTelemetry };
 
-function isAuthErrorText(text: string): boolean {
+export function isAuthErrorText(text: string): boolean {
   return /\b(401|403|unauthorized|forbidden)\b/i.test(text)
     || /not logged in|login required|authenticate|organization has been disabled|account disabled/i.test(text);
 }
@@ -138,7 +139,7 @@ async function runCodexOnce(opts: RunAgentOpts): Promise<RunAgentResult> {
   const timeout = opts.timeoutMs ?? CODEX_DEFAULT_TIMEOUT_MS;
   const log = opts.logger ?? (() => {});
   const outputFile = path.join(os.tmpdir(), `aside-codex-${randomUUID()}.txt`);
-  const model = process.env.ASIDE_CODEX_MODEL?.trim();
+  const model = process.env.ASIDE_CODEX_MODEL?.trim() || undefined;
   const reasoningEffort = process.env.ASIDE_CODEX_REASONING || "low";
   const args = [
     ...(process.env.ASIDE_CODEX_SEARCH === "0" ? [] : ["--search"]),
@@ -181,7 +182,7 @@ async function runCodexOnce(opts: RunAgentOpts): Promise<RunAgentResult> {
     const timer = setTimeout(() => {
       if (settled) return;
       settled = true;
-      try { child.kill("SIGTERM"); } catch {}
+      terminateChild(child);
       const t = buildTelemetry();
       log(`codex timeout after ${fmtTelemetry(t)}`);
       cleanup();

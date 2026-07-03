@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from "vitest";
+import { describe, it, expect, afterEach, beforeEach } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -87,6 +87,32 @@ describe("contextLoader.buildPrompt", () => {
     expect(prompt).toContain("already-recommended");
     expect(prompt).toContain("https://already.example/paper");
     expect(prompt).toMatch(/should_recommend/);
+  });
+});
+
+describe("contextLoader.buildPrompt output language", () => {
+  afterEach(() => { delete process.env.ASIDE_OUTPUT_LANG; });
+  const ctx = {
+    longTermProfile: "", preferenceProfile: "", explicitGoals: "",
+    recentSummaries: [], pendingSummaries: [],
+    triggerSummary: { file: "b.md", content: "BBB" },
+    scene: { id: "s", name: "S", prompt: "p", enabled: true, throttleMinutes: 15, dailyCap: 24 },
+    recentFeedback: [], recentCardTitles: [], recentCardUrls: [],
+  };
+
+  it("defaults to Chinese cards with no override line", () => {
+    expect(buildPrompt(ctx)).not.toContain("Output language");
+  });
+
+  it("appends an output-language override when ASIDE_OUTPUT_LANG is set", () => {
+    process.env.ASIDE_OUTPUT_LANG = "en";
+    const p = buildPrompt(ctx);
+    expect(p).toContain("Output language: en");
+  });
+
+  it("treats zh as the default, adding no override line", () => {
+    process.env.ASIDE_OUTPUT_LANG = "zh";
+    expect(buildPrompt(ctx)).not.toContain("Output language");
   });
 });
 

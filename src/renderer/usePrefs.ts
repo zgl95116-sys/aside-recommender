@@ -12,10 +12,12 @@ const DEFAULTS: Prefs = {
   theme: "dark",
   sceneMode: "vivid",
   density: "standard",
-  autoStash: false,
+  autoStash: true,
 };
 
-const KEY = "aside.prefs.v1";
+// Bumped when auto-stash became default-on so old persisted opt-outs don't
+// leave the rail visibly pinned on the desktop after an upgrade.
+const KEY = "aside.prefs.v4";
 
 function read(): Prefs {
   try {

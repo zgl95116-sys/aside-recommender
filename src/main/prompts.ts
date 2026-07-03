@@ -3,6 +3,7 @@
 
 import type { ContextBundle } from "@shared/types";
 import type { MetaSelectorOpts } from "./metaSelector";
+import type { ChatContext } from "./chatContext";
 import { META_DEFAULT_MAX_FIRE, SILENCE_HIGH_MIN, SILENCE_NORMAL_MIN } from "./config";
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
@@ -22,12 +23,28 @@ function nowLocalCN(): string {
 
 // ─── Card recommendation prompt ─────────────────────────────────────────────
 
+// CN labels for dislike reason codes. Local on purpose: @shared/types must
+// stay type-only importable (vite-node scripts have no alias config).
+const DISLIKE_REASON_LABELS: Record<string, string> = {
+  duplicate: "重复了", irrelevant: "不相关", "bad-timing": "时机不对", "too-generic": "太空泛",
+};
+
+// Card text is Chinese by default (the prompt below is tuned in Chinese).
+// ASIDE_OUTPUT_LANG appends an override so cards come out in another language
+// without forking the prompt.
+function outputLangOverride(): string {
+  const lang = process.env.ASIDE_OUTPUT_LANG?.trim();
+  if (!lang || lang.toLowerCase() === "zh") return "";
+  return `\n\nOutput language: ${lang}. Write the card's title, summary, and why_relevant in ${lang}, overriding the Chinese wording above. Keep lengths roughly equivalent to the stated character limits.`;
+}
+
 export function buildPrompt(ctx: ContextBundle): string {
   const fbLines = ctx.recentFeedback.length
     ? ctx.recentFeedback.map(f => {
-        const verb = f.action === "opened" ? "opened" : "disliked";
+        const verb = f.action; // "opened" | "disliked" | "skipped" — render verbatim
+        const code = f.reasonCode ? `[${DISLIKE_REASON_LABELS[f.reasonCode] ?? f.reasonCode}]` : "";
         const reason = f.reason ? `（原因: ${f.reason}）` : "";
-        return `- ${verb}: ${f.cardSnapshot.title}${reason}`;
+        return `- ${verb}${code}: ${f.cardSnapshot.title}${reason}`;
       }).join("\n")
     : "（暂无反馈）";
 
@@ -122,7 +139,7 @@ ${recentUrls}
     "tags": string[],
     "source_type": "paper" | "github" | "blog" | "news" | "other"
   }
-}`;
+}${outputLangOverride()}`;
 }
 
 // ─── Meta-selector prompt ───────────────────────────────────────────────────
@@ -212,4 +229,68 @@ ${sceneList}
   "fire": ["scene-id-1", "scene-id-2"]   // 0-${max} 个，按重要性排序，必须是上面候选里的 id
 }
 `;
+}
+
+// ─── Card chat prompts ──────────────────────────────────────────────────────
+
+export function buildChatFirstPrompt(ctx: ChatContext, question: string, priorTranscript?: string): string {
+  const c = ctx.card;
+  const reasoning = c.agentReasoning?.trim() || c.whyRelevant;
+  const trigger = ctx.triggerSummary
+    ? `--- ${ctx.triggerSummary.file} ---\n${ctx.triggerSummary.content}`
+    : "（原始触发摘要已过期，已被清理；请依赖下面的近期摘要判断用户处境）";
+  const recents = ctx.recentSummaries.length
+    ? ctx.recentSummaries.map(s => `--- ${s.file} ---\n${s.content}`).join("\n\n")
+    : "（无近期摘要）";
+  const transcriptSection = priorTranscript
+    ? `\n【此前的对话（原会话中断，以下是已发生的问答，继续接着聊）】\n${priorTranscript}\n`
+    : "";
+
+  return `你是 Aside 的卡片追问助手。Aside 是屏幕记忆驱动的主动推荐 agent，刚给用户推了一张卡片，用户现在想基于这张卡追问延展。这是多轮对话的第一条消息：后续问题会通过同一会话继续发给你。
+
+【⏰ 现在的真实时间】
+本地（Asia/Shanghai）: ${nowLocalCN()}
+
+【被追问的卡片】
+标题: ${c.title}
+内容: ${c.summary}
+链接: ${c.url}
+场景: ${c.sceneName}
+标签: ${c.tags.join(", ") || "（无）"}
+推荐时间: ${c.createdAt}
+
+【当时为什么推这张卡】
+${reasoning}
+
+【推荐这张卡时用户在做什么（触发摘要）】
+${trigger}
+
+【用户最近的屏幕活动摘要】
+${recents}
+
+【用户的三层记忆】
+${ctx.memoryText}
+
+【用户长期画像】
+${ctx.longTermProfile || "（暂无）"}
+
+【用户显式目标（goals.md）】
+${ctx.goals || "（未设定）"}
+${transcriptSection}
+回答要求：
+1. 直接回答问题，不要复述卡片内容开场；默认中文。
+2. 结合记忆和屏幕上下文，答案要贴用户当前处境，不要泛泛科普。
+3. 需要新信息时用 WebSearch / WebFetch 查证，给出真实可访问的 URL，不要编造。
+4. 简洁优先：默认 5 句话以内；用户明确要求展开时才展开。
+5. 直接输出回答正文（纯文本），不要 JSON、不要 markdown 标题。
+
+用户的问题：
+${question}`;
+}
+
+/** Prepended to a resumed turn when a newer chronicle summary has appeared
+ *  since the conversation's last answer — keeps NOW-context fresh without
+ *  re-sending the whole bundle. */
+export function buildChatFreshnessBlock(summary: { file: string; content: string }): string {
+  return `[上下文更新] 用户当前屏幕摘要（${summary.file}）：\n${summary.content}\n---`;
 }

@@ -1,10 +1,11 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import type { Card } from "../shared/types";
+import type { Card, DislikeReasonCode } from "../shared/types";
 import { Rail } from "./Rail";
 import { Preview } from "./Preview";
 import { Panel } from "./Panel";
 import { Settings } from "./Settings";
 import { usePrefs, loadSeen, saveSeen } from "./usePrefs";
+import { deriveViewTarget, ViewSessionTracker } from "./viewSession";
 
 type View = "idle" | "expanded" | "settings";
 
@@ -15,12 +16,15 @@ const RAIL_RESERVE = 64 + 24 + 24; // rail + L pad + R pad = 112
 const GAP = 12;
 const PREVIEW_W = 320;
 const PANEL_W = 380;
+const FRAME_W = RAIL_RESERVE + GAP + PANEL_W;
 
 const SIZES = {
-  idle:     { w: RAIL_RESERVE,                          h: 560 },
-  preview:  { w: RAIL_RESERVE + GAP + PREVIEW_W,        h: 560 },
-  expanded: { w: RAIL_RESERVE + GAP + PANEL_W,          h: 720 },
-  settings: { w: RAIL_RESERVE + GAP + PANEL_W,          h: 820 },
+  // Keep the transparent BrowserWindow width stable. Resizing the native
+  // window on every hover was the source of the visible jump/afterimage.
+  idle:     { w: FRAME_W, h: 560 },
+  preview:  { w: FRAME_W, h: 560 },
+  expanded: { w: FRAME_W, h: 720 },
+  settings: { w: FRAME_W, h: 820 },
 };
 // Minimum room kept above the Rail's content so growing card lists don't
 // truncate the orb. We measure the rail with ResizeObserver and re-size up
@@ -35,10 +39,8 @@ export function App() {
   const [view, setView] = useState<View>("idle");
   const [hoverIndex, setHoverIndex] = useState<number | null>(null);
   // Bridge gaps between consecutive tile-hovers. Without a small delay on
-  // setHoverIndex(null), moving the cursor between two adjacent tiles makes
-  // hoverIndex briefly become null → sizingView toggles preview→idle→preview,
-  // window resizes 444→112→444, and the Preview component unmounts/remounts
-  // (its "asidePreviewIn" animation fires again, looking like 残影).
+  // setHoverIndex(null), moving between adjacent tiles briefly clears hover
+  // and makes the preview blink.
   const hoverNullTimerRef = useRef<number | null>(null);
   const hoverInstant = useCallback((i: number) => {
     if (hoverNullTimerRef.current != null) {
@@ -93,7 +95,8 @@ export function App() {
   // edge. Cursor touching that strip immediately unstashes.
   const [stashed, setStashed] = useState(false);
   const stashTimerRef = useRef<number | null>(null);
-  const STASH_DELAY_MS = 1200;
+  const pointerInsideRef = useRef(false);
+  const STASH_DELAY_MS = 1000;
   const requestStash = useCallback((s: boolean) => {
     if (s === stashed) return;
     setStashed(s);
@@ -104,25 +107,77 @@ export function App() {
     if (!s) {
       setTimeout(() => {
         lastBoundsRef.current = { w: 0, h: 0 };
+        pushBounds();
       }, 360); // > tween duration
     }
   }, [stashed]);
+  const clearStashTimer = useCallback(() => {
+    if (stashTimerRef.current != null) {
+      clearTimeout(stashTimerRef.current);
+      stashTimerRef.current = null;
+    }
+  }, []);
   const armStash = useCallback(() => {
-    if (stashTimerRef.current != null) clearTimeout(stashTimerRef.current);
+    clearStashTimer();
     if (!prefs.autoStash) return;   // gated by user pref
     stashTimerRef.current = window.setTimeout(() => {
       // Only stash if we're idle (don't yank the panel out from under a click).
       requestStash(true);
       stashTimerRef.current = null;
     }, STASH_DELAY_MS);
-  }, [requestStash, prefs.autoStash]);
+  }, [clearStashTimer, requestStash, prefs.autoStash]);
   const cancelStash = useCallback(() => {
-    if (stashTimerRef.current != null) {
-      clearTimeout(stashTimerRef.current);
-      stashTimerRef.current = null;
-    }
+    clearStashTimer();
     if (stashed) requestStash(false);
-  }, [requestStash, stashed]);
+  }, [clearStashTimer, requestStash, stashed]);
+
+  // ── Auto-collapse ─────────────────────────────────────────────────────
+  // When the cursor leaves every Aside region while a panel/preview/settings
+  // view is open, collapse back to the idle rail after a short grace period.
+  // This is the "tuck away once you stop paying attention" behavior: the rail
+  // (the side dock) stays put, only the expanded frame slides shut.
+  const AUTO_COLLAPSE_MS = 600;
+  const collapseIdleTimerRef = useRef<number | null>(null);
+  const cancelCollapse = useCallback(() => {
+    if (collapseIdleTimerRef.current != null) {
+      window.clearTimeout(collapseIdleTimerRef.current);
+      collapseIdleTimerRef.current = null;
+    }
+  }, []);
+  const armCollapse = useCallback(() => {
+    if (collapseIdleTimerRef.current != null) window.clearTimeout(collapseIdleTimerRef.current);
+    collapseIdleTimerRef.current = window.setTimeout(() => {
+      collapseIdleTimerRef.current = null;
+      collapseView();
+    }, AUTO_COLLAPSE_MS);
+  }, [collapseView]);
+  useEffect(() => () => cancelCollapse(), [cancelCollapse]);
+
+  // Unified region hover handlers. Entering ANY Aside region (rail, preview,
+  // panel, settings, or the edge strip) keeps the widget alive; leaving arms
+  // the right auto-hide — collapse the open frame, or, when already idle,
+  // stash the rail off-screen if the user opted into auto-stash. Because the
+  // regions are separate fixed elements, a 600ms debounce easily survives the
+  // 12px gap when sweeping the cursor from the rail onto the panel.
+  const onRegionEnter = useCallback(() => {
+    pointerInsideRef.current = true;
+    cancelCollapse();
+    cancelStash();
+  }, [cancelCollapse, cancelStash]);
+  const onRegionLeave = useCallback(() => {
+    pointerInsideRef.current = false;
+    // First collapse any open panel back to the rail (600ms), then tuck the
+    // whole rail off-screen to the edge strip (1000ms). Net effect: once the
+    // cursor leaves, the widget fully hides itself to the side.
+    if (view !== "idle") armCollapse();
+    armStash();
+  }, [view, armCollapse, armStash]);
+  useEffect(() => {
+    if (!prefs.autoStash || stashed || view !== "idle" || justArrivedId) return;
+    if (pointerInsideRef.current) return;
+    armStash();
+    return clearStashTimer;
+  }, [prefs.autoStash, stashed, view, justArrivedId, armStash, clearStashTimer]);
 
   const tileRefs = useRef<Record<number, HTMLButtonElement | null>>({});
   const registerTile = useCallback(
@@ -135,6 +190,24 @@ export function App() {
 
   // The Rail's visible queue: history minus seen, newest first.
   const cards = history.filter((c) => !seen.has(c.id));
+
+  // ── Implicit attention tracking ───────────────────────────────────────
+  // Content-view sessions (preview hover / panel focus) flush to main as
+  // events.jsonl rows; the preference profile reads them on next rebuild.
+  const viewTrackerRef = useRef<ViewSessionTracker | null>(null);
+  if (viewTrackerRef.current === null) viewTrackerRef.current = new ViewSessionTracker();
+  const viewTarget = deriveViewTarget(view, hoverIndex, focusIndex, panelClosing, cards);
+  const viewTargetRef = useRef(viewTarget);
+  viewTargetRef.current = viewTarget;
+  const viewTargetKey = viewTarget ? `${viewTarget.cardId} ${viewTarget.surface}` : "";
+  useEffect(() => {
+    const flush = viewTrackerRef.current?.update(viewTargetRef.current, Date.now());
+    if (flush) window.aside.recordCardView(flush.cardId, flush.ms, flush.surface).catch(() => {});
+  }, [viewTargetKey]);
+  useEffect(() => () => {
+    const flush = viewTrackerRef.current?.end(Date.now());
+    if (flush) window.aside.recordCardView(flush.cardId, flush.ms, flush.surface).catch(() => {});
+  }, []);
 
   // ── Load + subscribe ────────────────────────────────────────────────────
   useEffect(() => {
@@ -175,6 +248,7 @@ export function App() {
     : view === "expanded" ? "expanded"
     : (hoverIndex != null && cards[hoverIndex]) ? "preview"
     : "idle";
+  const previewCard = view === "idle" && hoverIndex != null ? cards[hoverIndex] ?? null : null;
 
   // Refs for the four region containers — we measure their actual rendered
   // bounding box to compute the window size (avoids "上面截断" when content
@@ -210,7 +284,7 @@ export function App() {
     window.aside.setWindowBounds(sizing.w, h).catch(() => {});
   }
 
-  useEffect(() => { pushBounds(); }, [sizingView, cards.length]);
+  useEffect(() => { pushBounds(); }, [sizingView, cards.length, stashed]);
 
   // Re-measure when content actually changes height.
   useEffect(() => {
@@ -270,10 +344,11 @@ export function App() {
     markSeen(card.id);
   }
   function skipCard(card: Card) {
+    window.aside.skipCard(card.id).catch(() => {});
     markSeen(card.id);
   }
-  function dislikeCard(card: Card, reason?: string) {
-    window.aside.dislikeCard(card.id, reason).catch(() => {});
+  function dislikeCard(card: Card, reason?: string, reasonCode?: DislikeReasonCode) {
+    window.aside.dislikeCard(card.id, reason, reasonCode).catch(() => {});
     markSeen(card.id);
   }
   function markSeen(id: string) {
@@ -296,11 +371,11 @@ export function App() {
           That's where the cursor needs to find the strip. */}
       <div
         className="aside-region"
-        onMouseEnter={cancelStash}
+        onMouseEnter={onRegionEnter}
         // If the cursor leaves the trigger strip without going into the rail,
         // re-arm stash. Otherwise: stashed → mouse touches strip → unstash →
         // mouse moves away → window stays open forever ("误打开" scenario).
-        onMouseLeave={() => { if (view === "idle") armStash(); }}
+        onMouseLeave={onRegionLeave}
         style={{
           position: "fixed",
           left: 0, top: 0, bottom: 0,
@@ -318,8 +393,8 @@ export function App() {
       <div
         ref={railWrapRef}
         className="aside-region"
-        onMouseEnter={cancelStash}
-        onMouseLeave={() => { if (view === "idle") armStash(); }}
+        onMouseEnter={onRegionEnter}
+        onMouseLeave={onRegionLeave}
         style={{
           position: "fixed", right: 24, bottom: 24,
           zIndex: 10,
@@ -352,11 +427,12 @@ export function App() {
       </div>
 
       {/* Hover preview */}
-      {view === "idle" && hoverIndex != null && cards[hoverIndex] && (
-        // Preview itself uses position:fixed; mark with class for pointer events.
-        // No ref needed since its height isn't dominant.
+      {view === "idle" && (
+        // Preview itself uses position:fixed. Keep the container mounted so
+        // hover sweeps crossfade content instead of replaying an enter motion.
         <Preview
-          card={cards[hoverIndex]}
+          card={previewCard}
+          visible={Boolean(previewCard)}
           theme={prefs.theme}
           sceneMode={prefs.sceneMode}
           showWhy
@@ -366,7 +442,9 @@ export function App() {
 
       {/* Expanded panel */}
       {view === "expanded" && (
-        <div ref={panelWrapRef} className="aside-region" style={{
+        <div ref={panelWrapRef} className="aside-region"
+          onMouseEnter={onRegionEnter} onMouseLeave={onRegionLeave}
+          style={{
           position: "fixed",
           right: RAIL_RESERVE + GAP - 24, // 100px from window right → 12px gap to rail
           bottom: 24,
@@ -392,7 +470,9 @@ export function App() {
 
       {/* Settings */}
       {view === "settings" && (
-        <div ref={settingsWrapRef} className="aside-region" style={{
+        <div ref={settingsWrapRef} className="aside-region"
+          onMouseEnter={onRegionEnter} onMouseLeave={onRegionLeave}
+          style={{
           position: "fixed",
           right: RAIL_RESERVE + GAP - 24,
           bottom: 24,

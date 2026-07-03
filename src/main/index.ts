@@ -7,18 +7,33 @@ import { SceneStore } from "./sceneStore";
 import { GoalsStore } from "./goalsStore";
 import { FeedbackStore } from "./feedbackStore";
 import { CardStore } from "./cardStore";
+import { EventStore } from "./eventStore";
 import { ChronicleWatcher, isLiveSummaryFile, latestSummaryStatus, pickNewest, pickSince } from "./chronicleWatcher";
 import { Pipeline } from "./pipeline";
 import { runCodex } from "./recommender";
+import { inferReasonCode } from "./inferReasonCode";
+import { distillChatClaims, distillClaims, mergeClaims, shouldDistill, shouldDistillChat } from "./distillClaims";
+import { gate } from "./gate";
+import { extractNow } from "./nowContext";
+import { DailyTelemetryCounter, instrumentRunAgent } from "./dailyTelemetry";
+import { computeMetrics } from "./metrics";
 import { trimProfile } from "./contextLoader";
 import { selectScenes } from "./metaSelector";
 import { SummaryCursorStore } from "./summaryCursor";
 import { PreferenceProfileStore } from "./preferenceProfile";
+import { ClaimStore } from "./claimStore";
+import type { PreferenceClaim } from "./preferenceClaims";
 import { acquireFileLock, SummaryProcessingLocks } from "./processLock";
+import { sendToWindow } from "./windowSend";
+import { ChatStore } from "./chatStore";
+import { ChatService } from "./chatService";
+import { runCodexChat } from "./chatEngine";
+import { buildChatContext } from "./chatContext";
+import { resolveCardOpenAction } from "./openCardUrl";
 import {
-  asideDir, scenesPath, goalsPath, feedbackPath, cardsPath, logsDir,
-  chronicleResourcesDir, memorySummaryPath, preferenceProfilePath, windowStatePath, summaryCursorPath,
-  runtimeLockPath, summaryLocksDir,
+  asideDir, scenesPath, goalsPath, feedbackPath, cardsPath, eventsPath, logsDir,
+  chronicleResourcesDir, memorySummaryPath, preferenceProfilePath, preferenceClaimsPath, windowStatePath, summaryCursorPath,
+  runtimeLockPath, summaryLocksDir, chatsPath,
 } from "./paths";
 import { META_DEFAULT_MAX_FIRE, STASH_TRIGGER_W, STASH_TWEEN_MS, NEW_CARD_FLASH_MS } from "./config";
 
@@ -39,16 +54,16 @@ function saveWindowState(s: WindowState) {
     try { fs.writeFileSync(windowStatePath(), JSON.stringify(s)); } catch {}
   }, 300);
 }
-import type { Card, RecommenderStatus } from "../shared/types";
+import type { Card, DislikeReasonCode, RecommenderStatus } from "../shared/types";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 let mainWin: BrowserWindow | null = null;
 function broadcastCard(card: Card) {
-  mainWin?.webContents.send("card:new", card);
+  sendToWindow(mainWin, "card:new", card);
   surfaceWindow();
 }
-function broadcastStatus(s: RecommenderStatus) { mainWin?.webContents.send("status:update", s); }
+function broadcastStatus(s: RecommenderStatus) { sendToWindow(mainWin, "status:update", s); }
 
 function ensureDataDirs() {
   fs.mkdirSync(asideDir(), { recursive: true });
@@ -112,7 +127,7 @@ function createWindow() {
     resizable: DEBUG_WINDOW ? true : false,
     skipTaskbar: DEBUG_WINDOW ? false : true,
     alwaysOnTop: true,
-    title: "Aside",
+    title: "OpenAside",
     webPreferences: {
       preload: path.join(__dirname, "../preload/preload.mjs"),
       contextIsolation: true,
@@ -217,8 +232,11 @@ function surfaceWindow() {
 
 app.whenReady().then(async () => {
   ensureDataDirs();
-  const logFile = path.join(logsDir(), `recommender-${new Date().toISOString().slice(0,10)}.log`);
-  const log = (line: string) => fs.appendFileSync(logFile, `[${new Date().toISOString()}] ${line}\n`);
+  const log = (line: string) => {
+    const now = new Date().toISOString();
+    const logFile = path.join(logsDir(), `recommender-${now.slice(0, 10)}.log`);
+    fs.appendFileSync(logFile, `[${now}] ${line}\n`);
+  };
   const runtimeLock = await acquireRuntimeLock(log);
   if (!runtimeLock) {
     app.quit();
@@ -233,18 +251,17 @@ app.whenReady().then(async () => {
   const summaryCursor = new SummaryCursorStore(summaryCursorPath());
   const summaryLocks = new SummaryProcessingLocks(summaryLocksDir());
   const preferenceProfile = new PreferenceProfileStore(preferenceProfilePath());
+  const claimStore = new ClaimStore(preferenceClaimsPath());
+  const events = new EventStore(eventsPath());
+  const chatStore = new ChatStore(chatsPath());
 
   let lastRoundAt: string | null = null; let lastRoundOk: boolean | null = null;
   let lastRoundDurationSec: number | null = null;
   let lastRoundCostUsd: number | null = null;
-  let dailyTelemetry = { day: new Date().toISOString().slice(0, 10), callCount: 0, cardCount: 0, costUsd: 0 };
-  function bumpToday(kind: "call" | "card" | "cost", value = 1) {
-    const today = new Date().toISOString().slice(0, 10);
-    if (dailyTelemetry.day !== today) dailyTelemetry = { day: today, callCount: 0, cardCount: 0, costUsd: 0 };
-    if (kind === "call") dailyTelemetry.callCount++;
-    else if (kind === "card") dailyTelemetry.cardCount++;
-    else dailyTelemetry.costUsd += value;
-  }
+  const dailyTelemetry = new DailyTelemetryCounter();
+  // Hand this wrapped runAgent (not bare runCodex) to anything that spawns the
+  // agent, so the panel's daily call/cost counters stay accurate.
+  const runAgent = instrumentRunAgent(runCodex, dailyTelemetry);
   // Session-level circuit breaker with exponential backoff.
   // After N consecutive auth errors the backoff doubles: 5→10→20→30 min (cap).
   // Resets to 0 after a successful card delivery.
@@ -268,16 +285,91 @@ app.whenReady().then(async () => {
       agentBinaryExists: isAgentOnPath(),
       lastRoundAt, lastRoundOk,
       lastRoundDurationSec, lastRoundCostUsd,
-      today: dailyTelemetry,
+      today: dailyTelemetry.snapshot(),
     };
   };
   const refreshStatus = () => broadcastStatus(buildStatus());
   const refreshPreferenceProfile = () => preferenceProfile.refresh({
     cards: cards.all(),
     feedback: feedback.all(),
+    events: events.all(),
+    chatTurns: chatStore.all(),
     chronicleDir: chronicleResourcesDir(),
   });
   refreshPreferenceProfile();
+
+  // Phase 3 idle reflection: distill durable PROFILE claims from feedback
+  // AND from chat follow-up questions. shouldDistill* throttle to >=6h apart
+  // with enough new evidence, so calling this often is cheap. Fire-and-forget;
+  // never blocks the UI or a round.
+  function maybeDistill() {
+    try {
+      const claims = claimStore.all();
+      const inferredTimes = claims.filter(c => c.source === "inferred").map(c => c.validFromMs);
+      const lastDistillMs = inferredTimes.length ? Math.max(...inferredTimes) : null;
+      const nowMs = Date.now();
+
+      const fb = feedback.all();
+      const newFeedbackSince = fb.filter(f => Date.parse(f.at) > (lastDistillMs ?? 0)).length;
+      const doFb = shouldDistill({ lastDistillMs, nowMs, newFeedbackSince });
+
+      const turns = chatStore.all();
+      const newTurnsSince = turns.filter(t => t.role === "user" && Date.parse(t.at) > (lastDistillMs ?? 0)).length;
+      const doChat = shouldDistillChat({ lastDistillMs, nowMs, newTurnsSince });
+
+      if (!doFb && !doChat) return;
+      log(`distill: triggering fb=${doFb}(${newFeedbackSince}) chat=${doChat}(${newTurnsSince}) last=${lastDistillMs}`);
+
+      const fbP = doFb
+        ? distillClaims({ feedback: fb, runAgent, nowMs, idPrefix: `d${nowMs}`, logger: log })
+        : Promise.resolve<PreferenceClaim[]>([]);
+      const chatP = doChat
+        ? distillChatClaims({ chatTurns: turns, cards: cards.all(), runAgent, nowMs, idPrefix: `c${nowMs}`, logger: log })
+        : Promise.resolve<PreferenceClaim[]>([]);
+
+      void Promise.all([fbP, chatP])
+        .then(([fbClaims, chatClaims]) => {
+          const fresh = [...fbClaims, ...chatClaims];
+          if (!fresh.length) { log("distill: no claims produced"); return; }
+          claimStore.save(mergeClaims(claims, fresh));
+          log(`distill: saved ${fresh.length} inferred claims (fb=${fbClaims.length} chat=${chatClaims.length})`);
+          refreshPreferenceProfile();
+        })
+        .catch(e => log(`distill failed: ${String(e).slice(0, 120)}`));
+    } catch (e) {
+      log(`maybeDistill error: ${String(e).slice(0, 120)}`);
+    }
+  }
+
+  // Chat calls burn the same codex budget as recommendation runs — count them
+  // in the daily panel telemetry the same way instrumentRunAgent does.
+  const runChat: typeof runCodexChat = async (o) => {
+    const r = await runCodexChat(o);
+    dailyTelemetry.bump("call");
+    if (r.telemetry.costUsd != null) dailyTelemetry.bump("cost", r.telemetry.costUsd);
+    return r;
+  };
+  const chatService = new ChatService({
+    findCard: (id) => cards.all().find(c => c.id === id),
+    chats: chatStore,
+    buildContext: (card) => buildChatContext({
+      card,
+      chronicleDir: chronicleResourcesDir(),
+      memorySummaryFile: memorySummaryPath(),
+      goalsFile: goalsPath(),
+      feedback: feedback.all(),
+      claims: claimStore.all(),
+      nowMs: Date.now(),
+    }),
+    readLatestSummary: () => {
+      const newest = pickNewest(chronicleResourcesDir());
+      if (!newest) return null;
+      try { return { file: path.basename(newest), content: fs.readFileSync(newest, "utf8") }; }
+      catch { return null; }
+    },
+    runChat,
+    logger: log,
+  });
 
   const pipeline = new Pipeline({
     chronicleDir: chronicleResourcesDir(),
@@ -285,8 +377,9 @@ app.whenReady().then(async () => {
     preferenceProfileFile: preferenceProfilePath(),
     goalsFile: goalsPath(),
     scenes, goals, feedback, cards,
-    runAgent: runCodex,
-    onCard: (c) => broadcastCard(c),
+    runAgent,
+    loadClaims: () => claimStore.all(),
+    onCard: (c) => { dailyTelemetry.bump("card"); broadcastCard(c); },
     logger: log,
   });
   const processingSummaries = new Set<string>();
@@ -299,24 +392,72 @@ app.whenReady().then(async () => {
   ipcMain.handle("goals:write", (_, c: string) => goals.write(c));
   ipcMain.handle("cards:history", (_, limit: number) => cards.activeHistory(limit));
   ipcMain.handle("status:get", (): RecommenderStatus => buildStatus());
+  ipcMain.handle("metrics:get", () => computeMetrics({
+    cards: cards.all(),
+    feedback: feedback.all(),
+    chronicleDir: chronicleResourcesDir(),
+  }));
   ipcMain.handle("cards:open", async (_, cardId: string) => {
     const card = cards.history(200).find(c => c.id === cardId);
     if (!card) return;
-    await shell.openExternal(card.url);
+    const action = resolveCardOpenAction(card.url);
+    if (action.kind === "none") return;
+    if (action.kind === "reveal") shell.showItemInFolder(action.target);
+    else await shell.openExternal(action.target);
     feedback.append({
       cardId, sceneId: card.sceneId, at: new Date().toISOString(), action: "opened",
       cardSnapshot: { title: card.title, tags: card.tags, sourceType: card.sourceType, url: card.url },
     });
     refreshPreferenceProfile();
   });
-  ipcMain.handle("cards:dislike", (_, cardId: string, reason?: string) => {
+  const VALID_DISLIKE_REASONS = new Set(["duplicate", "irrelevant", "bad-timing", "too-generic"]);
+  ipcMain.handle("cards:dislike", (_, cardId: string, reason?: string, reasonCode?: string) => {
     const card = cards.history(200).find(c => c.id === cardId);
     if (!card) return;
+    const at = new Date().toISOString();
+    const userCode = reasonCode && VALID_DISLIKE_REASONS.has(reasonCode)
+      ? (reasonCode as DislikeReasonCode)
+      : undefined;
     feedback.append({
-      cardId, sceneId: card.sceneId, at: new Date().toISOString(), action: "disliked", reason,
+      cardId, sceneId: card.sceneId, at, action: "disliked", reason,
+      reasonCode: userCode,
+      reasonSource: userCode ? "user" : undefined,
       cardSnapshot: { title: card.title, tags: card.tags, sourceType: card.sourceType, url: card.url },
     });
     refreshPreferenceProfile();
+    // No one-tap code but the user typed a reason → infer one in the background
+    // so the free-text path stops landing as unspecified. Never blocks the UI.
+    if (!userCode && reason?.trim()) {
+      void inferReasonCode({ reason, cardTitle: card.title, runAgent, logger: log })
+        .then(code => {
+          if (code && feedback.updateReasonCode(cardId, at, code, "inferred")) {
+            log(`dislike reason inferred: ${code} for "${card.title}"`);
+            refreshPreferenceProfile();
+          }
+        })
+        .catch(e => log(`inferReasonCode failed: ${String(e).slice(0, 120)}`));
+    }
+  });
+  ipcMain.handle("cards:skip", (_, cardId: string) => {
+    const card = cards.history(200).find(c => c.id === cardId);
+    if (!card) return;
+    feedback.append({
+      cardId, sceneId: card.sceneId, at: new Date().toISOString(), action: "skipped",
+      cardSnapshot: { title: card.title, tags: card.tags, sourceType: card.sourceType, url: card.url },
+    });
+    refreshPreferenceProfile();
+  });
+  ipcMain.handle("events:view", (_, cardId: string, ms: number, surface: "preview" | "panel") => {
+    const card = cards.history(200).find(c => c.id === cardId);
+    if (!card) return;
+    if (!Number.isFinite(ms) || ms <= 0) return;
+    if (surface !== "preview" && surface !== "panel") return;
+    events.append({
+      type: "viewed", cardId, sceneId: card.sceneId,
+      at: new Date().toISOString(), ms: Math.round(ms), surface,
+    });
+    // No profile refresh here — view flushes are frequent; the next
+    // open/dislike/skip/summary tick rebuilds the profile with them.
   });
   ipcMain.handle("pipeline:runNow", async (_, sceneId: string) => {
     const scene = scenes.list().find(s => s.id === sceneId);
@@ -327,6 +468,31 @@ app.whenReady().then(async () => {
     lastRoundAt = new Date().toISOString(); lastRoundOk = r.kind === "card";
     refreshStatus();
     return { ok: r.kind === "card", detail: r.kind };
+  });
+
+  ipcMain.handle("chat:history", (_e, cardId: string) => chatStore.historyFor(cardId));
+  ipcMain.handle("chat:ask", async (_e, cardId: string, question: string) => {
+    if (Date.now() < authBlockedUntilMs) {
+      return { kind: "auth-error", message: "codex 认证失败，稍后再试" };
+    }
+    const r = await chatService.ask(cardId, question);
+    if (r.kind === "auth-error") {
+      consecutiveAuthErrors++;
+      authBlockedUntilMs = Date.now() + computeAuthBackoff();
+      log(`codex auth error during chat (streak=${consecutiveAuthErrors})`);
+    } else if (r.kind === "ok") {
+      consecutiveAuthErrors = 0;
+    }
+    refreshStatus();
+    return r;
+  });
+  ipcMain.handle("chat:cancel", (_e, cardId: string) => { chatService.cancel(cardId); });
+  ipcMain.handle("link:open", async (_e, url: string) => {
+    try {
+      const u = new URL(url);
+      if (u.protocol !== "http:" && u.protocol !== "https:") return;
+    } catch { return; }
+    await shell.openExternal(url);
   });
 
   // Renderer-driven dynamic window sizing. The user can drag the window
@@ -435,6 +601,23 @@ app.whenReady().then(async () => {
         return;
       }
 
+      // Phase 3 gate: decide whether to interrupt at all BEFORE paying for meta.
+      // Cheap + local; stays silent in meetings and within a cooldown.
+      const gateKnownTopics = [...new Set(feedback.all().flatMap(f => f.cardSnapshot.tags ?? []))];
+      let gateText = "";
+      try { gateText = fs.readFileSync(file, "utf8"); } catch { /* deleted mid-scan */ }
+      const gateLastCardAt = cards.history(1)[0]?.createdAt ?? null;
+      const gateDecision = gate({
+        now: extractNow(gateText, gateKnownTopics),
+        minutesSinceLastCard: gateLastCardAt ? (Date.now() - Date.parse(gateLastCardAt)) / 60_000 : null,
+        lastOutcome: feedback.recent(1)[0]?.action ?? null,
+      });
+      if (!gateDecision.act) {
+        log(`${source} ${base}: gate wait — ${gateDecision.reason}`);
+        completed = true;
+        return;
+      }
+
       let firedIds: string[];
       if (candidates.length === 1) {
         firedIds = [candidates[0].id];
@@ -472,7 +655,7 @@ app.whenReady().then(async () => {
           triggerSummary: triggerForMeta,
           recentCards: recentCardSnapshots,
           lastCardAt,
-          runAgent: runCodex,
+          runAgent,
           logger: log,
           maxFire: META_DEFAULT_MAX_FIRE,
         });
@@ -576,6 +759,9 @@ app.whenReady().then(async () => {
     log(`watcher failed to start: ${String(e)}`);
   }
   setInterval(refreshStatus, 60_000);
+  // Idle reflection on its own cadence; shouldDistill throttles the real work.
+  setInterval(() => maybeDistill(), 30 * 60_000);
+  void maybeDistill();
 });
 
 app.on("window-all-closed", () => { if (process.platform !== "darwin") app.quit(); });

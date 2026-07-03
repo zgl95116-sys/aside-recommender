@@ -24,6 +24,15 @@ describe("CardStore", () => {
     expect(store.history(10).map(c => c.id)).toEqual(["2", "1"]);
   });
 
+  it("skips corrupt lines instead of failing the whole read", () => {
+    const file = path.join(dir, "cards.jsonl");
+    const store = new CardStore(file);
+    store.add(card("1", "https://a.com"));
+    fs.appendFileSync(file, "{corrupt\n");
+    store.add(card("2", "https://b.com"));
+    expect(store.all().map(c => c.id)).toEqual(["1", "2"]);
+  });
+
   it("hasRecentUrl detects URL within window", () => {
     const store = new CardStore(path.join(dir, "cards.jsonl"));
     store.add(card("old", "https://a.com", new Date(Date.now() - 72 * 3600_000)));
@@ -39,16 +48,19 @@ describe("CardStore", () => {
     expect(store.recentUrls(2)).toEqual(["https://b.com", "https://a.com"]);
   });
 
-  it("returns active history using source-aware TTLs without deleting old cards", () => {
+  it("returns active history using a unified 48h TTL, type-agnostic, without deleting", () => {
     const store = new CardStore(path.join(dir, "cards.jsonl"));
     const now = new Date("2026-06-01T12:00:00Z");
-    store.add(card("old-task", "https://task.example", new Date(now.getTime() - 13 * 3600_000), "other", "scene-current-task", "当前任务助攻"));
-    store.add(card("old-news", "https://news.example", new Date(now.getTime() - 25 * 3600_000), "news"));
-    store.add(card("github", "https://github.com/acme/project", new Date(now.getTime() - 10 * 24 * 3600_000), "github"));
-    store.add(card("old-paper", "https://arxiv.org/abs/2605.00001", new Date(now.getTime() - 15 * 24 * 3600_000), "paper"));
+    const h = 3600_000;
+    store.add(card("task-30h", "https://task.example", new Date(now.getTime() - 30 * h), "other", "scene-current-task", "当前任务助攻"));
+    store.add(card("news-10h", "https://news.example", new Date(now.getTime() - 10 * h), "news"));
+    store.add(card("github-10d", "https://github.com/acme/project", new Date(now.getTime() - 10 * 24 * h), "github"));
+    store.add(card("paper-3d", "https://arxiv.org/abs/2605.00001", new Date(now.getTime() - 3 * 24 * h), "paper"));
 
-    expect(store.activeHistory(10, now).map(c => c.id)).toEqual(["github"]);
-    expect(store.history(10).map(c => c.id)).toEqual(["old-paper", "github", "old-news", "old-task"]);
+    // 48h cutoff regardless of type: 30h + 10h stay; 10d + 3d (even github/paper) expire
+    expect(store.activeHistory(10, now).map(c => c.id).sort()).toEqual(["news-10h", "task-30h"]);
+    // full history keeps everything — expiry hides, never deletes
+    expect(store.history(10).length).toBe(4);
   });
 
   it("canonicalizes common resource URLs", () => {
